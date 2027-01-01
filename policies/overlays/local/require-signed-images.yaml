@@ -1,0 +1,38 @@
+# Local images are signed with a key pair that scripts/local-up.sh creates on this machine. The
+# public key is stored in the cluster and not in Git, because it is different on every machine.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: require-signed-images
+  annotations:
+    policies.kyverno.io/title: Images are built and signed by this project
+    policies.kyverno.io/description: Applies to every image, so an image from anywhere else is rejected as well.
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  webhookConfiguration: { timeoutSeconds: 15 }
+  matchConstraints:
+    # Every namespace except the platform's own. A new namespace is covered without any label.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kube-public, kube-node-lease, local-path-storage, argocd, argo-rollouts, traefik, monitoring, kyverno, external-secrets, secret-source, velero]
+    resourceRules:
+      - { apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods] }
+  matchImageReferences:
+    - glob: "*"
+  validationConfigurations: { required: true, verifyDigest: true, mutateDigest: false }
+  variables:
+    - name: trust
+      expression: resource.Get("v1", "configmaps", "kyverno", "image-signing-key")
+  attestors:
+    - name: project
+      cosign:
+        key: { expression: variables.trust.data.publicKey }
+        # Local signatures are not published to the public transparency log.
+        ctlog: { insecureIgnoreTlog: true, insecureIgnoreSCT: true }
+  validations:
+    - message: The image is not signed by this project.
+      expression: >-
+        (images.?containers.orValue([]) + images.?initContainers.orValue([])).all(image, verifyImageSignatures(image, [attestors.project]) > 0)

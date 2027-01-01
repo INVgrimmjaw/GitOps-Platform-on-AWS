@@ -1,0 +1,12 @@
+# Installed once by scripts/lib/bootstrap.sh. After that, the argo-cd Application manages it from
+# this same directory, so upgrading Argo CD is a commit like any other change.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: argocd
+resources:
+  - namespace.yaml
+  - https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml
+patches:
+  - path: config.yaml
+  # Not used here: single sign-on, notifications and ApplicationSets. Fewer pods, less to secure.
+  - path: remove-unused.yaml

@@ -1,0 +1,27 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: sample-prod
+resources:
+  - ../../base
+images:
+  # Changed only by the promotion pull request: always digests that dev already ran.
+  - { name: sample-api, digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 }
+  - { name: sample-web, digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 }
+patches:
+  - target: { kind: HTTPRoute }
+    patch: |
+      - { op: replace, path: /spec/hostnames, value: [sample-prod.localhost] }
+  - target: { kind: Rollout, name: sample-api }
+    patch: |
+      - { op: test, path: /spec/template/spec/containers/0/env/0/name, value: APP_ENV }
+      - { op: replace, path: /spec/template/spec/containers/0/env/0/value, value: prod }
+      - { op: test, path: /spec/template/spec/containers/0/env/1/name, value: FAULT_INJECTION_ENABLED }
+      - { op: replace, path: /spec/template/spec/containers/0/env/1/value, value: "false" }
+  - target: { kind: ExternalSecret, name: sample-api }
+    patch: |
+      - { op: replace, path: /spec/refreshInterval, value: 5m }
+      - { op: replace, path: /spec/data/0/remoteRef/key, value: gitops-platform/dev/sample-api }
+      - { op: replace, path: /spec/data/1/remoteRef/key, value: gitops-platform/dev/sample-api }
+  - target: { kind: Rollout }
+    patch: |
+      - { op: replace, path: /spec/replicas, value: 3 }

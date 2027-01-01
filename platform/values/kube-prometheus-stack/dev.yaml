@@ -1,0 +1,18 @@
+# AWS runs these on EKS. The default scrape targets do not exist, so their alerts would fire forever.
+kubeEtcd: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }
+prometheus:
+  prometheusSpec:
+    # Longer than the 3-day window of the slowest SLO alert.
+    retention: 7d
+    resources: { requests: { cpu: 200m, memory: 768Mi }, limits: { memory: 2Gi } }
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: [ReadWriteOnce]
+          resources: { requests: { storage: 20Gi } }
+grafana:
+  resources: { requests: { cpu: 50m, memory: 192Mi }, limits: { memory: 512Mi } }

@@ -1,45 +1,205 @@
-**Edit a file, create a new file, and clone from Bitbucket in under 2 minutes**
+# GitOps Platform on AWS
 
-When you're done, you can delete the content in this README and update the file with details for others getting started with your repository.
+A Kubernetes platform where Git is the only way to deploy, and where a bad release stops itself. New versions get 10% of the traffic first. If requests fail or become slow, traffic returns to the old version without anyone being called.
 
-*We recommend that you open this README in another tab as you perform the tasks below. You can [watch our video](https://youtu.be/0ocf7u76WSo) for a full demo of all the steps in this tutorial. Open the video in a new tab to avoid leaving Bitbucket.*
+The same configuration is made for a free cluster on your computer (kind) and for Amazon EKS.
 
----
+> **Status:** the code for all milestones is written, and it passes every check that works without a cluster. It has **not been run on a live cluster or in AWS yet**. See [Status](#status).
 
-## Edit a file
+## The problem
 
-You’ll start by editing this README file to learn how to edit a file in Bitbucket.
+Manual deployments leave no record, drift away from what was reviewed, and reach every user at once. This project answers three questions with code:
 
-1. Click **Source** on the left side.
-2. Click the README.md link from the list of files.
-3. Click the **Edit** button.
-4. Delete the following text: *Delete this line to make a change to the README from Bitbucket.*
-5. After making your change, click **Commit** and then **Commit** again in the dialog. The commit page will open and you’ll see the change you just made.
-6. Go back to the **Source** page.
+- **What is running?** Exactly what Git says, by image digest. Argo CD repairs manual changes.
+- **Is the new version good?** Measurements decide, not hope. Too little traffic counts as "unknown", never as "healthy".
+- **Who built this image?** Only images signed by this repository's own workflow may start.
 
----
+## Architecture
 
-## Create a file
+```mermaid
+flowchart LR
+  dev[Developer] -->|merge| git[(Git repository)]
+  git --> ci[GitHub Actions]
+  ci -->|build, test, scan, sign| reg[(Image registry)]
+  ci -->|pull request with the new digest| git
+  subgraph cluster[Kubernetes: kind or EKS]
+    argo[Argo CD] -->|applies| ro[Argo Rollouts]
+    ro -->|sets traffic weights| gw[Traefik gateway]
+    gw --> stable[Stable pods]
+    gw --> canary[Canary pods]
+    stable -->|metrics| prom[Prometheus]
+    canary -->|metrics| prom
+    prom -->|success rate, p95| ro
+    kyv[Kyverno] -->|checks every new pod| ro
+    eso[External Secrets] -->|mounted file| stable
+  end
+  git -->|checked every 60 s| argo
+  reg -->|pulled by digest| cluster
+  users[Users] --> gw
+  sm[(AWS Secrets Manager)] --> eso
+  tf[Terraform] -->|creates| cluster
+```
 
-Next, you’ll add a new file to this repository.
+| Component | What it does |
+|---|---|
+| [Sample API](app/api) | Express service with health checks, metrics, clean shutdown, and switchable faults for drills |
+| [Sample web page](app/web) | Shows which version answers. Static files, served by Caddy |
+| Argo CD | Compares the cluster with Git and applies the difference. One root application installs [everything else](platform/apps/values.yaml) in order |
+| Argo Rollouts | Replaces a version step by step and asks Prometheus between the steps |
+| Traefik | Entry point. Splits traffic by exact weights through the Gateway API |
+| Prometheus, Grafana, Loki, OpenTelemetry | Metrics, dashboards, logs, and traces as metrics. [Alerts](platform/monitoring/rules) follow the error budget |
+| Kyverno | Rejects pods without a digest, signature, resource limits or a non-root user |
+| External Secrets | Copies secrets from AWS Secrets Manager (locally: from another namespace) |
+| Velero | Nightly backup of the workload namespaces |
+| [Terraform](infra) | Network, EKS, registry, storage, and one narrow AWS role for each job |
 
-1. Click the **New file** button at the top of the **Source** page.
-2. Give the file a filename of **contributors.txt**.
-3. Enter your name in the empty file space.
-4. Click **Commit** and then **Commit** again in the dialog.
-5. Go back to the **Source** page.
+### How a release moves
 
-Before you move on, go ahead and explore the repository. You've already seen the **Source** page, but check out the **Commits**, **Branches**, and **Settings** pages.
+1. A pull request runs the tests, the manifest checks and `terraform plan`.
+2. After the merge, CI builds both images, scans them, lists their contents (SBOM), signs them and pushes them.
+3. CI opens a pull request that writes the new digests into the dev overlay.
+4. Argo CD applies the merged change. The new version gets 10% of the traffic, then 50%, then 100%.
+5. After 10% and 50%, Prometheus is asked four times within a minute:
 
----
+| Result | When | What happens |
+|---|---|---|
+| Good | at least 99% success and p95 under 200 ms | next step |
+| Bad | twice under 95% success, or twice a p95 of 200 ms or more | all traffic returns to the old version |
+| Unknown | fewer than 20 requests a minute, or between good and bad | the release waits for a person |
 
-## Clone a repository
+6. After an abort, Git still asks for the bad version. The alert `ReleaseNotConverged` stays on until someone reverts the commit ([runbook](runbooks/release-not-converged.md)).
+7. Promotion to prod is a pull request with the same digests. Nothing is rebuilt.
 
-Use these steps to clone from SourceTree, our client for using the repository command-line free. Cloning allows you to work on your files locally. If you don't yet have SourceTree, [download and install first](https://www.sourcetreeapp.com/). If you prefer to clone from the command line, see [Clone a repository](https://confluence.atlassian.com/x/4whODQ).
+**A request** enters Traefik. `/api` goes to the API, everything else to the web page. Each of them has its own canary.
 
-1. You’ll see the clone button under the **Source** heading. Click that button.
-2. Now click **Check out in SourceTree**. You may need to create a SourceTree account or log in.
-3. When you see the **Clone New** dialog in SourceTree, update the destination path and name if you’d like to and then click **Clone**.
-4. Open the directory you just created to see your repository’s files.
+## Tech stack
 
-Now that you're more familiar with your Bitbucket repository, go ahead and add a new file locally. You can [push your change back to Bitbucket with SourceTree](https://confluence.atlassian.com/x/iqyBMg), or you can [add, commit,](https://confluence.atlassian.com/x/8QhODQ) and [push from the command line](https://confluence.atlassian.com/x/NQ0zDQ).
+| Choice | Reason |
+|---|---|
+| Kubernetes 1.37 on kind and EKS | One configuration, two places. Most work costs nothing |
+| Terraform with S3 locking | Testable without an AWS account, and no extra lock table |
+| Argo CD and Argo Rollouts | Git as the only source, and measured releases |
+| Gateway API with Traefik | Exact percentages everywhere. ingress-nginx is retired |
+| Kyverno and cosign | Policies and signatures without a key in CI |
+| External Secrets with EKS Pod Identity | No secret values in Git, no AWS keys in the cluster |
+| Express 5, Zod, React, Vite, TypeScript | Small and typed. The app only exists to prove the platform |
+
+Versions: [platform](platform/apps/values.yaml), [tools](scripts/lib/versions.sh). Larger choices: [docs/adr](docs/adr/README.md). All settings: [decisions.md](decisions.md).
+
+## Folder structure
+
+```text
+app/api, app/web        sample application, tests, Dockerfiles
+infra/bootstrap         budget alert and the bucket for Terraform state
+infra/modules           network, cluster, registry, storage, identity
+infra/envs/dev          the dev environment
+platform/apps           the list of everything that Argo CD installs
+platform/values         settings for each add-on: base, local, dev
+platform/monitoring     alerts, dashboards and their tests
+workloads               the sample app: base, and overlays for local, dev, prod
+policies                what may run, with tests
+scripts                 start, release, check, drills, clean up
+.github/workflows       ci, release, promote, live-test
+runbooks                what to do for each alert
+docs                    specification, decisions, AWS setup, costs, incidents
+```
+
+## Run it locally
+
+You need Docker with at least 4 GB of memory (6 GB for logs, traces and Grafana), kind, kubectl 1.36 or newer, Node.js 24 or newer, and Git. On Windows, run the scripts in Git Bash, or use `./scripts/run.ps1 local-up` in PowerShell.
+
+```bash
+bash scripts/local-up.sh                    # cluster, registry, Git server, Argo CD, platform, app
+bash scripts/status.sh                      # what is synced and healthy
+bash scripts/local-down.sh                  # remove everything again
+```
+
+Release a new version while there is traffic. Without traffic, the release waits for you, because nothing can be measured:
+
+```bash
+node scripts/load.mjs --duration 900 --apps api,web &     # ten requests a second for each app
+bash scripts/local-release.sh 1.1.0                        # build, sign, and hand over to Git
+```
+
+The app is at http://sample.localhost:8088. The scripts use their own kubeconfig in `.local/`, so they cannot touch another cluster.
+
+Practise failures, with measured times in `.local/reports/`:
+
+```bash
+bash scripts/drill.sh                       # list of the nine drills
+bash scripts/drill.sh bad-release
+```
+
+## Run the tests
+
+```bash
+cd app/api && npm ci && npm run lint && npm run typecheck && npm test
+cd app/web && npm ci && npm run lint && npm run typecheck && npm test
+bash scripts/validate.sh                    # everything else, needs only Docker, kubectl and Node.js
+bash scripts/validate.sh alerts policies    # or only some of the checks
+```
+
+On GitHub, [ci](.github/workflows/ci.yaml) runs all of this for each pull request and each push to `main`. [live-test](.github/workflows/live-test.yaml), started by hand, creates the whole local platform on a runner and carries out every drill.
+
+`validate.sh` lints scripts and workflows, renders every chart, compares all manifests with their schemas, tests policies, alerts and canary queries, tests the Terraform code with fake credentials, and looks for insecure settings and secrets.
+
+## AWS
+
+Setup steps: [docs/aws-setup.md](docs/aws-setup.md). Estimated cost: **about 0.27 USD per hour**, 1.10 USD for four hours, 199 USD if it is left running for a month ([calculation](docs/cost-estimate.md)). Run `scripts/cloud-down.sh` after each session.
+
+## Security
+
+- **No stored AWS keys.** GitHub logs in with OIDC. Only `main` can publish images, and only a protected environment can run a plan. Each pod role has one job.
+- **Only known images.** Digest and signature are checked before a pod starts. If Kyverno is down, new workload pods do not start.
+- **Closed by default.** Network policies block everything that is not listed. Nodes are private, and the EKS API accepts only the addresses that you list.
+- **Nothing private in Git.** Secret values are entered by hand and never pass through Terraform. The AWS account ID is passed once at start-up.
+
+## Trade-offs and known limitations
+
+- **Prod is a namespace on the dev cluster.** The promotion is real, the isolation is not ([ADR 8](docs/adr/0008-prod-is-a-namespace.md)).
+- **No public address on AWS** until there is a domain and a certificate. Access is through port forwarding.
+- **Git is not reverted automatically** after an abort ([ADR 3](docs/adr/0003-git-revert-repairs-an-abort.md)).
+- **One NAT gateway and Spot nodes.** Cheap, but not made for high availability.
+- **Cloud signatures need Sigstore.** If it cannot be reached, new pods wait.
+- **Metrics are kept for 7 days** on AWS. The 30-day target is watched through burn rates.
+- Old assets of the web page can be missing for a moment during a canary. The browser then needs a reload.
+
+Planned: alert receiver, public endpoint with TLS, separate prod cluster, autoscaling, trace storage, screenshots.
+
+## Status
+
+Last checked on 2027-01-01.
+
+| Milestone | State | Missing |
+|---|---|---|
+| 1. Sample app | **Finished** | |
+| 2. Local platform | Code complete | First start on kind |
+| 3. Observability | Code complete, alerts tested with simulated metrics | Drill `fault-alert` |
+| 4. Canary releases | Code complete, queries tested with simulated metrics | Drills `bad-release` and `quiet-release` |
+| 5. Policy and supply chain | Code complete, three of four policies tested | Drill `unsigned-image`, first run of the workflows |
+| 6. AWS | Code complete. 2 of 7 Terraform configurations tested, without an account | Real plan, review, apply |
+| 7. Secrets and backup | Code complete | Drills `rotate-secret` and `restore` |
+| 8. Game day | **Planned.** The drills are written | Running them, and the [incident reports](docs/incidents/README.md) |
+
+### Check results
+
+| Check | Command | Result |
+|---|---|---|
+| API tests | `npm test` in `app/api` | 18 of 18, 96.69% of statements covered |
+| Web tests | `npm test` in `app/web` | 4 of 4 |
+| Images, restricted like in the cluster | `scripts/image-smoke-test.sh` | both pass |
+| Policies | `scripts/validate.sh policies` | 14 of 14 |
+| Alerts and canary queries | `scripts/validate.sh alerts` | 21 rules, all tests pass |
+| Charts and manifests | `scripts/validate.sh manifests` | 8 charts in 2 environments, 129 resources valid |
+| Scripts and workflows | `scripts/validate.sh scripts workflows` | pass |
+| Terraform | `scripts/validate.sh terraform` | **incomplete**: `network` (4 of 4) and `registry` (1 of 1) pass. `storage`, `identity`, `cluster`, `bootstrap` and `envs/dev` have not been tested: the computer had too little memory to start the AWS provider |
+| Insecure settings and secrets | `scripts/validate.sh security` | not run yet |
+
+### Reliability targets
+
+| Target | Measured |
+|---|---|
+| API: 99.9% success over 30 days, p95 under 200 ms | not measured yet |
+| Bad release aborted in under 5 minutes, with at most 10% of the traffic | not measured yet |
+| Empty AWS account to working platform | not measured yet |
+| Restore into a clean cluster | not measured yet |

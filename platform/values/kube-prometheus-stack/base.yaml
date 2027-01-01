@@ -1,0 +1,33 @@
+cleanPrometheusOperatorObjectNames: true
+fullnameOverride: monitoring
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    # Use every monitor and rule in the cluster, not only those of this Helm release.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    scrapeConfigSelectorNilUsesHelmValues: false
+alertmanager:
+  config:
+    route:
+      receiver: unrouted
+      group_by: [alertname, namespace]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+    # No destination is configured yet: alerts are visible in Alertmanager and Grafana only.
+    # Add a receiver here, and its token through External Secrets.
+    receivers: [{ name: unrouted }]
+grafana:
+  # Created by the bootstrap script with a random password. A password in values would be in Git.
+  admin: { existingSecret: grafana-admin, userKey: username, passwordKey: password }
+  defaultDashboardsEnabled: false
+  sidecar:
+    dashboards: { enabled: true, searchNamespace: ALL }
+  additionalDataSources:
+    - { name: Loki, uid: loki, type: loki, access: proxy, url: "http://loki.monitoring.svc:3100" }
+  grafana.ini:
+    analytics: { reporting_enabled: false, check_for_updates: false }

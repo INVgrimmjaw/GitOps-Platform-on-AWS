@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cm
+data:
+  # How often Git is checked. The default of 2 minutes makes demos slow.
+  timeout.reconciliation: 60s
+  timeout.reconciliation.jitter: 10s
+  # Argo CD does not judge the health of child Applications by default. Without this, sync waves
+  # would not wait for one component to be ready before starting the next.
+  resource.customizations.health.argoproj.io_Application: |
+    hs = {}
+    hs.status = "Progressing"
+    hs.message = ""
+    if obj.status ~= nil and obj.status.health ~= nil then
+      hs.status = obj.status.health.status
+      if obj.status.health.message ~= nil then
+        hs.message = obj.status.health.message
+      end
+    end
+    return hs
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cmd-params-cm
+data:
+  # Two parallel syncs are enough for one small cluster and keep memory use down.
+  controller.status.processors: "4"
+  controller.operation.processors: "2"
+  reposerver.parallelism.limit: "2"

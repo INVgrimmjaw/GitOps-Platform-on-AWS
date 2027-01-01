@@ -1,0 +1,5 @@
+# Same version that Traefik v3.8 is built against (sigs.k8s.io/gateway-api in its go.mod).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml

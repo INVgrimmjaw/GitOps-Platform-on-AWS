@@ -1,0 +1,18 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: workload-policies
+policies:
+  - ../base/require-image-digest.yaml
+  - ../base/require-non-root.yaml
+  - ../base/require-resource-limits.yaml
+resources:
+  - pods.yaml
+variables: values.yaml
+results:
+  - { policy: require-image-digest, isValidatingPolicy: true, kind: Pod, resources: [sample-dev/tag-only, sample-dev/bad-init-container], result: fail }
+  - { policy: require-image-digest, isValidatingPolicy: true, kind: Pod, resources: [sample-dev/good, sample-dev/no-limits], result: pass }
+  - { policy: require-non-root, isValidatingPolicy: true, kind: Pod, resources: [sample-dev/root-allowed, sample-dev/user-zero, sample-dev/bad-init-container], result: fail }
+  - { policy: require-non-root, isValidatingPolicy: true, kind: Pod, resources: [sample-dev/good, sample-dev/tag-only], result: pass }
+  - { policy: require-resource-limits, isValidatingPolicy: true, kind: Pod, resources: [sample-dev/no-limits, sample-dev/no-cpu-limit, sample-dev/bad-init-container], result: fail }
+  - { policy: require-resource-limits, isValidatingPolicy: true, kind: Pod, resources: [sample-dev/good, sample-dev/tag-only], result: pass }

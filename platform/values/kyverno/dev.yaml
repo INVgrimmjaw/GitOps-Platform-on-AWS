@@ -1,0 +1,4 @@
+# Policies fail closed: with one replica, a restart would block every new pod in the workloads.
+admissionController:
+  replicas: 2
+  podDisruptionBudget: { enabled: true, minAvailable: 1 }

@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: sample-api-stable
+spec:
+  # Argo Rollouts adds the pod hash to this selector.
+  selector: { app.kubernetes.io/name: sample-api }
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sample-api-canary
+spec:
+  # Argo Rollouts adds the pod hash to this selector.
+  selector: { app.kubernetes.io/name: sample-api }
+  ports:
+    - { name: http, port: 80, targetPort: http }

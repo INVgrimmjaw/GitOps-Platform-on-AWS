@@ -1,0 +1,206 @@
+# Run by scripts/validate.sh alerts. The rule files are taken from the PrometheusRule objects.
+rule_files: [api-slo.yaml, delivery.yaml, platform.yaml]
+evaluation_interval: 15s
+tests:
+  - name: healthy traffic fires nothing
+    interval: 15s
+    input_series:
+      - series: 'http_request_duration_seconds_count{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="200"}'
+        values: '0+300x60'
+      - series: 'http_request_duration_seconds_bucket{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="200", le="0.2"}'
+        values: '0+300x60'
+      - series: 'http_request_duration_seconds_bucket{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="200", le="+Inf"}'
+        values: '0+300x60'
+      - series: 'up{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p"}'
+        values: '1x60'
+      - series: 'argocd_app_info{name="sample-app", dest_namespace="sample-dev", project="workloads", sync_status="Synced", health_status="Healthy"}'
+        values: '1x60'
+      - series: 'rollout_info{exported_namespace="sample-dev", name="sample-api", phase="Healthy"}'
+        values: '1x60'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 14m
+        exp_samples: []
+  - name: 30% errors fire only the fast burn alert, within 4 minutes
+    interval: 15s
+    input_series:
+      - series: 'http_request_duration_seconds_count{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="200"}'
+        values: '0+210x60'
+      - series: 'http_request_duration_seconds_count{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="500"}'
+        values: '0+90x60'
+      - series: 'http_request_duration_seconds_bucket{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="200", le="0.2"}'
+        values: '0+300x60'
+      - series: 'http_request_duration_seconds_bucket{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="200", le="+Inf"}'
+        values: '0+300x60'
+      - series: 'up{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p"}'
+        values: '1x60'
+      - series: 'argocd_app_info{name="sample-app", dest_namespace="sample-dev", project="workloads", sync_status="Synced", health_status="Healthy"}'
+        values: '1x60'
+      - series: 'rollout_info{exported_namespace="sample-dev", name="sample-api", phase="Healthy"}'
+        values: '1x60'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 4m
+        exp_samples:
+          - { labels: '{alertname="ApiErrorBudgetBurnFast"}', value: 1 }
+  - name: slow answers fire only the latency alert
+    interval: 15s
+    input_series:
+      - series: 'http_request_duration_seconds_count{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="200"}'
+        values: '0+300x60'
+      - series: 'http_request_duration_seconds_bucket{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="200", le="0.2"}'
+        values: '0+150x60'
+      - series: 'http_request_duration_seconds_bucket{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="200", le="+Inf"}'
+        values: '0+300x60'
+      - series: 'up{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p"}'
+        values: '1x60'
+      - series: 'argocd_app_info{name="sample-app", dest_namespace="sample-dev", project="workloads", sync_status="Synced", health_status="Healthy"}'
+        values: '1x60'
+      - series: 'rollout_info{exported_namespace="sample-dev", name="sample-api", phase="Healthy"}'
+        values: '1x60'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 1m
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 5m
+        exp_samples:
+          - { labels: '{alertname="ApiLatencyHigh"}', value: 1 }
+  - name: errors inside the budget fire nothing
+    interval: 15s
+    input_series:
+      - series: 'http_request_duration_seconds_count{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="200"}'
+        values: '0+100000x60'
+      - series: 'http_request_duration_seconds_count{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="500"}'
+        values: '0+50x60'
+      - series: 'http_request_duration_seconds_bucket{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="200", le="0.2"}'
+        values: '0+100050x60'
+      - series: 'http_request_duration_seconds_bucket{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="200", le="+Inf"}'
+        values: '0+100050x60'
+      - series: 'up{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p"}'
+        values: '1x60'
+      - series: 'argocd_app_info{name="sample-app", dest_namespace="sample-dev", project="workloads", sync_status="Synced", health_status="Healthy"}'
+        values: '1x60'
+      - series: 'rollout_info{exported_namespace="sample-dev", name="sample-api", phase="Healthy"}'
+        values: '1x60'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 14m
+        exp_samples: []
+  - name: a few failed requests on a quiet night fire nothing
+    interval: 15s
+    input_series:
+      - series: 'http_request_duration_seconds_count{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p", status_code="500"}'
+        values: '0 0 0 1 1 1 2 2 2 3x50'
+      - series: 'up{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p"}'
+        values: '1x60'
+      - series: 'argocd_app_info{name="sample-app", dest_namespace="sample-dev", project="workloads", sync_status="Synced", health_status="Healthy"}'
+        values: '1x60'
+      - series: 'rollout_info{exported_namespace="sample-dev", name="sample-api", phase="Healthy"}'
+        values: '1x60'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 10m
+        exp_samples: []
+  - name: no metrics from the API is an alert and not silence
+    interval: 15s
+    input_series:
+      - series: 'argocd_app_info{name="sample-app", dest_namespace="sample-dev", project="workloads", sync_status="Synced", health_status="Healthy"}'
+        values: '1x60'
+      - series: 'rollout_info{exported_namespace="sample-dev", name="sample-api", phase="Healthy"}'
+        values: '1x60'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 4m
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 6m
+        exp_samples:
+          - { labels: '{alertname="ApiMetricsMissing"}', value: 1 }
+  - name: an aborted release stays active until Git and the cluster agree
+    interval: 15s
+    input_series:
+      - series: 'up{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p"}'
+        values: '1x200'
+      - series: 'argocd_app_info{name="sample-app", dest_namespace="sample-dev", project="workloads", sync_status="Synced", health_status="Healthy"}'
+        values: '1x8 stale _x70 1x100'
+      - series: 'argocd_app_info{name="sample-app", dest_namespace="sample-dev", project="workloads", sync_status="Synced", health_status="Degraded"}'
+        values: '_x8 1x70 stale'
+      - series: 'rollout_info{exported_namespace="sample-dev", name="sample-api", phase="Healthy"}'
+        values: '1x8 stale _x70 1x100'
+      - series: 'rollout_info{exported_namespace="sample-dev", name="sample-api", phase="Degraded"}'
+        values: '_x8 1x70 stale'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 3m
+        exp_samples:
+          - { labels: '{alertname="RolloutAborted"}', value: 1 }
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 6m
+        exp_samples:
+          - { labels: '{alertname="ReleaseNotConverged"}', value: 1 }
+          - { labels: '{alertname="RolloutAborted"}', value: 1 }
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 19m
+        exp_samples:
+          - { labels: '{alertname="ReleaseNotConverged"}', value: 1 }
+          - { labels: '{alertname="RolloutAborted"}', value: 1 }
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 27m
+        exp_samples: []
+  - name: a manual change in the cluster is reported too
+    interval: 15s
+    input_series:
+      - series: 'up{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p"}'
+        values: '1x200'
+      - series: 'argocd_app_info{name="sample-app", dest_namespace="sample-dev", project="workloads", sync_status="OutOfSync", health_status="Healthy"}'
+        values: '1x60'
+      - series: 'rollout_info{exported_namespace="sample-dev", name="sample-api", phase="Healthy"}'
+        values: '1x60'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 5m
+        exp_samples:
+          - { labels: '{alertname="ReleaseNotConverged"}', value: 1 }
+  - name: a release that waits for a decision is reported, a planned pause is not
+    interval: 15s
+    input_series:
+      - series: 'up{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p"}'
+        values: '1x200'
+      - series: 'argocd_app_info{name="sample-app", dest_namespace="sample-dev", project="workloads", sync_status="Synced", health_status="Suspended"}'
+        values: '1x60'
+      - series: 'rollout_info{exported_namespace="sample-dev", name="sample-api", phase="Paused"}'
+        values: '1x60'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 2m
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 6m
+        exp_samples:
+          - { labels: '{alertname="RolloutWaitingForDecision"}', value: 1 }
+  - name: platform alerts
+    interval: 15s
+    input_series:
+      - series: 'up{namespace="sample-dev", app_kubernetes_io_name="sample-api", pod="p"}'
+        values: '1x200'
+      - series: 'argocd_app_info{name="sample-app", dest_namespace="sample-dev", project="workloads", sync_status="Synced", health_status="Healthy"}'
+        values: '1x60'
+      - series: 'rollout_info{exported_namespace="sample-dev", name="sample-api", phase="Healthy"}'
+        values: '1x60'
+      - series: 'externalsecret_status_condition{exported_namespace="sample-dev", name="sample-api", condition="Ready", status="False"}'
+        values: '1x60'
+      - series: 'kube_deployment_status_replicas_available{namespace="kyverno", deployment="kyverno-admission-controller"}'
+        values: '0x60'
+      - series: 'velero_backup_failure_total{schedule="workloads"}'
+        values: '0x8 1x60'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 1m
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 6m
+        exp_samples:
+          - { labels: '{alertname="BackupFailed"}', value: 1 }
+          - { labels: '{alertname="PolicyEngineDown"}', value: 1 }
+          - { labels: '{alertname="SecretSyncFailed"}', value: 1 }

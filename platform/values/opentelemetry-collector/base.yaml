@@ -1,0 +1,61 @@
+# One collector on each node: reads container logs and receives traces from the applications.
+mode: daemonset
+image: { repository: otel/opentelemetry-collector-k8s }
+presets:
+  logsCollection: { enabled: true }
+  kubernetesAttributes: { enabled: true }
+# The port name also serves applications through the Service.
+service: { enabled: true }
+ports:
+  jaeger-compact: { enabled: false }
+  jaeger-thrift: { enabled: false }
+  jaeger-grpc: { enabled: false }
+  zipkin: { enabled: false }
+  otlp: { enabled: false }
+  otlp-http: { enabled: true, hostPort: null }
+  spanmetrics:
+    enabled: true
+    containerPort: 8889
+    servicePort: 8889
+    protocol: TCP
+config:
+  receivers:
+    jaeger: null
+    zipkin: null
+    prometheus: null
+    otlp:
+      protocols:
+        grpc: null
+  processors:
+    memory_limiter: { check_interval: 5s, limit_percentage: 80, spike_limit_percentage: 25 }
+  connectors:
+    # There is no trace storage in v1. Spans become request metrics per route, then are dropped.
+    spanmetrics:
+      namespace: traces
+      histogram: { explicit: { buckets: [10ms, 50ms, 100ms, 200ms, 500ms, 1s, 5s] } }
+      dimensions: [{ name: http.route }, { name: http.response.status_code }]
+      exclude_dimensions: [span.name]
+      metrics_flush_interval: 15s
+  exporters:
+    debug: null
+    otlphttp/loki: { endpoint: http://loki.monitoring.svc:3100/otlp }
+    prometheus: { endpoint: "0.0.0.0:8889" }
+  service:
+    pipelines:
+      logs:
+        processors: [memory_limiter, batch]
+        exporters: [otlphttp/loki]
+      metrics:
+        receivers: [spanmetrics]
+        processors: [memory_limiter, batch]
+        exporters: [prometheus]
+      traces:
+        receivers: [otlp]
+        processors: [memory_limiter, batch]
+        exporters: [spanmetrics]
+resources:
+  requests: { cpu: 50m, memory: 96Mi }
+  limits: { memory: 256Mi }
+serviceMonitor:
+  enabled: true
+  metricsEndpoints: [{ port: spanmetrics }]

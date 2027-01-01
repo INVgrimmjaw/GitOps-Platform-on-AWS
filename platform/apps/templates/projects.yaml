@@ -1,0 +1,37 @@
+{{- $repos := list .Values.repoURL }}
+{{- range .Values.apps }}{{ if .chart }}{{ $repos = append $repos .chart.repo }}{{ end }}{{ end }}
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  description: Shared components. May create cluster-wide resources.
+  sourceRepos: {{ $repos | uniq | toJson }}
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "*"
+  clusterResourceWhitelist:
+    - { group: "*", kind: "*" }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: workloads
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  description: Applications. Limited to sample-* namespaces, without cluster-wide resources.
+  sourceRepos: {{ list .Values.repoURL | toJson }}
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: sample-*
+  clusterResourceWhitelist:
+    - { group: "", kind: Namespace }
+  # Application teams must not be able to weaken their own isolation or change who has access.
+  namespaceResourceBlacklist:
+    - { group: rbac.authorization.k8s.io, kind: "*" }
+    - { group: policies.kyverno.io, kind: "*" }

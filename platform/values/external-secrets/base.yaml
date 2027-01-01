@@ -1,0 +1,19 @@
+serviceAccount: { name: external-secrets } # the AWS role is bound to this name
+# Always rendered: by default the chart leaves it out silently when it does not see the CRD yet.
+serviceMonitor: { enabled: true, interval: 30s, renderMode: alwaysRender }
+# Cluster-wide push and generation of secrets is not used. Less to process, less to abuse.
+processPushSecret: false
+processClusterPushSecret: false
+processClusterExternalSecret: false
+processClusterGenerator: false
+resources:
+  requests: { cpu: 20m, memory: 64Mi }
+  limits: { memory: 192Mi }
+webhook:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+certController:
+  resources:
+    requests: { cpu: 10m, memory: 48Mi }
+    limits: { memory: 192Mi }

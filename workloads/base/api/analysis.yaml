@@ -1,0 +1,57 @@
+# Each measurement has three results:
+#   successful    enough requests, and they are good
+#   failed        enough requests, and they are clearly bad      -> two of these abort the release
+#   inconclusive  too few requests, or in between good and bad   -> three of these pause it
+# With too few requests the query returns nothing, so neither condition can be true. No traffic is
+# therefore never mistaken for a healthy version. If Prometheus cannot be reached, the measurement
+# is an error, and repeated errors abort the release as well.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: sample-api-canary
+spec:
+  args:
+    - name: namespace
+    - name: canary-hash
+    - { name: min-requests, value: "20" }
+    - { name: prometheus, value: "http://monitoring-prometheus.monitoring.svc:9090" }
+  metrics:
+    - name: success-rate
+      interval: 15s
+      count: 4
+      failureLimit: 1
+      inconclusiveLimit: 2
+      consecutiveErrorLimit: 3
+      successCondition: len(result) > 0 && result[0] >= 0.99
+      failureCondition: len(result) > 0 && result[0] < 0.95
+      provider:
+        prometheus:
+          address: "{{args.prometheus}}"
+          # "or vector(0)": without it, a version without any error would return nothing.
+          query: |
+            (
+              1 - (
+                (sum(rate(http_request_duration_seconds_count{namespace="{{args.namespace}}", rollouts_pod_template_hash="{{args.canary-hash}}", status_code=~"5.."}[1m])) or vector(0))
+                /
+                sum(rate(http_request_duration_seconds_count{namespace="{{args.namespace}}", rollouts_pod_template_hash="{{args.canary-hash}}"}[1m]))
+              )
+            )
+            and on ()
+            sum(increase(http_request_duration_seconds_count{namespace="{{args.namespace}}", rollouts_pod_template_hash="{{args.canary-hash}}"}[1m])) >= {{args.min-requests}}
+    - name: latency-p95
+      interval: 15s
+      count: 4
+      failureLimit: 1
+      inconclusiveLimit: 2
+      consecutiveErrorLimit: 3
+      successCondition: len(result) > 0 && result[0] < 0.2
+      failureCondition: len(result) > 0 && result[0] >= 0.2
+      provider:
+        prometheus:
+          address: "{{args.prometheus}}"
+          query: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(http_request_duration_seconds_bucket{namespace="{{args.namespace}}", rollouts_pod_template_hash="{{args.canary-hash}}"}[1m]))
+            )
+            and on ()
+            sum(increase(http_request_duration_seconds_count{namespace="{{args.namespace}}", rollouts_pod_template_hash="{{args.canary-hash}}"}[1m])) >= {{args.min-requests}}

@@ -1,0 +1,17 @@
+# Its own file, because it covers more than a day: larger steps keep it fast.
+rule_files: [platform.yaml]
+evaluation_interval: 5m
+tests:
+  - name: an old backup is reported
+    interval: 5m
+    input_series:
+      - series: 'velero_backup_last_successful_timestamp{schedule="workloads"}'
+        values: '0x400'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 25h
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 27h
+        exp_samples:
+          - { labels: '{alertname="BackupTooOld"}', value: 1 }

@@ -1,0 +1,24 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: sample-local
+resources:
+  - ../../base
+images:
+  # Filled in by scripts/local-sync.sh in the local Git repository, never in this file.
+  - { name: sample-api, digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 }
+  - { name: sample-web, digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 }
+patches:
+  - target: { kind: HTTPRoute }
+    patch: |
+      - { op: replace, path: /spec/hostnames, value: [sample.localhost] }
+  - target: { kind: Rollout, name: sample-api }
+    patch: |
+      - { op: test, path: /spec/template/spec/containers/0/env/0/name, value: APP_ENV }
+      - { op: replace, path: /spec/template/spec/containers/0/env/0/value, value: local }
+      - { op: test, path: /spec/template/spec/containers/0/env/1/name, value: FAULT_INJECTION_ENABLED }
+      - { op: replace, path: /spec/template/spec/containers/0/env/1/value, value: "true" }
+      # To try a bad release: set the error rate to "0.5" and run scripts/local-sync.sh.
+      - { op: test, path: /spec/template/spec/containers/0/env/2/name, value: FAULT_ERROR_RATE }
+      - { op: replace, path: /spec/template/spec/containers/0/env/2/value, value: "0" }
+      - { op: test, path: /spec/template/spec/containers/0/env/3/name, value: FAULT_LATENCY_MS }
+      - { op: replace, path: /spec/template/spec/containers/0/env/3/value, value: "0" }

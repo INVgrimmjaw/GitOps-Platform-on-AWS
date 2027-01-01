@@ -1,0 +1,38 @@
+# Keyless: GitHub proves to Sigstore which workflow is running, so there is no key to steal. Only
+# the release workflow on the main branch is trusted. scripts/configure-repo.sh sets the repository.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: require-signed-images
+  annotations:
+    policies.kyverno.io/title: Images are built and signed by this project
+    policies.kyverno.io/description: Applies to every image, so an image from anywhere else is rejected as well.
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  webhookConfiguration: { timeoutSeconds: 15 }
+  matchConstraints:
+    # Every namespace except the platform's own. A new namespace is covered without any label.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kube-public, kube-node-lease, local-path-storage, argocd, argo-rollouts, traefik, monitoring, kyverno, external-secrets, secret-source, velero]
+    resourceRules:
+      - { apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods] }
+  matchImageReferences:
+    - glob: "*"
+  validationConfigurations: { required: true, verifyDigest: true, mutateDigest: false }
+  credentials: { providers: [amazon] } # the EKS Pod Identity role of Kyverno may read ECR
+  attestors:
+    - name: project
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subject: https://github.com/INVgrimmjaw/GitOps-Platform-on-AWS/.github/workflows/release.yaml@refs/heads/main
+        ctlog: { url: https://rekor.sigstore.dev }
+  validations:
+    - message: The image is not signed by this project.
+      expression: >-
+        (images.?containers.orValue([]) + images.?initContainers.orValue([])).all(image, verifyImageSignatures(image, [attestors.project]) > 0)

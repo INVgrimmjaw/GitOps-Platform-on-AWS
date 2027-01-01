@@ -1,0 +1,9 @@
+# For machines with less than 6 GB for Docker: no logs, traces or Grafana. Canary analysis, alerts,
+# policy and secrets still work.
+apps:
+  loki: { enabled: false }
+  opentelemetry-collector: { enabled: false }
+  kube-prometheus-stack:
+    parameters:
+      grafana.enabled: "false"
+      kube-state-metrics.resources.requests.memory: 32Mi

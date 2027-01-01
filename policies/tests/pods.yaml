@@ -1,0 +1,83 @@
+apiVersion: v1
+kind: Pod
+metadata: { name: good, namespace: sample-dev }
+spec:
+  securityContext: { runAsNonRoot: true, runAsUser: 65532 }
+  containers:
+    - name: app
+      image: registry.local:5000/gitops-platform/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { cpu: 100m, memory: 32Mi } }
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: tag-only, namespace: sample-dev }
+spec:
+  securityContext: { runAsNonRoot: true, runAsUser: 65532 }
+  containers:
+    - name: app
+      image: registry.local:5000/gitops-platform/api:latest
+      resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { cpu: 100m, memory: 32Mi } }
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: root-allowed, namespace: sample-dev }
+spec:
+  securityContext: { runAsNonRoot: false, runAsUser: 65532 }
+  containers:
+    - name: app
+      image: registry.local:5000/gitops-platform/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { cpu: 100m, memory: 32Mi } }
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: user-zero, namespace: sample-dev }
+spec:
+  securityContext: { runAsNonRoot: true, runAsUser: 0 }
+  containers:
+    - name: app
+      image: registry.local:5000/gitops-platform/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { cpu: 100m, memory: 32Mi } }
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: no-limits, namespace: sample-dev }
+spec:
+  securityContext: { runAsNonRoot: true, runAsUser: 65532 }
+  containers:
+    - name: app
+      image: registry.local:5000/gitops-platform/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      resources: { requests: { cpu: 10m, memory: 16Mi } }
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: no-cpu-limit, namespace: sample-dev }
+spec:
+  securityContext: { runAsNonRoot: true, runAsUser: 65532 }
+  containers:
+    - name: app
+      image: registry.local:5000/gitops-platform/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 32Mi } }
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: bad-init-container, namespace: sample-dev }
+spec:
+  securityContext: { runAsNonRoot: true, runAsUser: 65532 }
+  initContainers:
+    - name: setup
+      image: busybox:latest
+      securityContext: { runAsUser: 0 }
+  containers:
+    - name: app
+      image: registry.local:5000/gitops-platform/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { cpu: 100m, memory: 32Mi } }
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: platform-pod, namespace: monitoring }
+spec:
+  securityContext: { runAsNonRoot: false, runAsUser: 65532 }
+  containers:
+    - name: app
+      image: grafana/grafana:latest
+      resources: {}

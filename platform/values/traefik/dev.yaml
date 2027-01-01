@@ -1,0 +1,7 @@
+# No public load balancer until there is a domain name and a certificate: plain HTTP must not be
+# published. Reach it with scripts/cloud-open.sh (port-forward). This also saves the cost of the
+# load balancer.
+service:
+  spec: { type: ClusterIP }
+deployment: { replicas: 2 }
+podDisruptionBudget: { enabled: true, minAvailable: 1 }

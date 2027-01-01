@@ -1,0 +1,93 @@
+name: ci
+
+# Checks for every pull request. Nothing here can push images or change the cluster.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # The release workflow starts this for its own pull requests: GitHub does not start workflows for
+  # pull requests that a workflow opened.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: app (${{ matrix.app }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [api, web]
+    defaults:
+      run:
+        working-directory: app/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: app/${{ matrix.app }}/package-lock.json
+      - run: npm ci --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm audit --omit=dev --audit-level=high
+      - name: Build the image (not pushed)
+        run: docker build --tag candidate:${{ matrix.app }} --build-arg APP_VERSION=ci .
+      - name: The image starts under the restrictions of the cluster
+        run: bash ../../scripts/image-smoke-test.sh candidate:${{ matrix.app }} ${{ matrix.app }}
+
+  platform:
+    name: manifests, policies, alerts, Terraform
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: bash scripts/validate.sh
+
+  plan:
+    name: terraform plan
+    # Runs only after the AWS setup (docs/aws-setup.md), and never for forks: they get no token.
+    if: github.event_name == 'pull_request' && vars.AWS_PLAN_ROLE_CONFIGURED == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # The AWS role trusts only this environment. Protect it with required reviewers, because a plan
+    # runs code from the pull request.
+    environment: aws-plan
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Plan
+        working-directory: infra/envs/dev
+        env:
+          BACKEND_HCL: ${{ secrets.TF_BACKEND_HCL }}
+          TFVARS: ${{ secrets.TF_VARS }}
+        run: |
+          printf '%s' "$BACKEND_HCL" > backend.hcl
+          printf '%s' "$TFVARS" > terraform.tfvars
+          terraform init -input=false -backend-config=backend.hcl > /dev/null
+          # The role can only read, so it cannot take the state lock.
+          terraform plan -input=false -lock=false -out=tfplan > /dev/null
+          terraform show -json tfplan | node ../../../scripts/lib/plan-summary.mjs >> "$GITHUB_STEP_SUMMARY"

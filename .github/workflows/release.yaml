@@ -1,0 +1,110 @@
+name: release
+
+# Builds each image once, then asks for its deployment with a pull request. The name and path of this
+# file are part of the identity that the cluster trusts (policies/overlays/dev): do not rename it.
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", ".github/workflows/release.yaml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: image (${{ matrix.app }})
+    if: vars.AWS_RELEASE_CONFIGURED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # AWS login and keyless signing, without any stored key
+    strategy:
+      matrix:
+        app: [api, web]
+    env:
+      APP: ${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_PUBLISH_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app/${{ matrix.app }}
+          load: true
+          provenance: false # one plain image manifest, so scan, signature and deployment share one digest
+          tags: candidate:${{ matrix.app }}
+          build-args: |
+            APP_VERSION=sha-${{ github.sha }}
+            APP_COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,scope=${{ matrix.app }},mode=max
+      - name: Test
+        run: bash scripts/image-smoke-test.sh "candidate:$APP" "$APP"
+      - name: Scan (stops on a serious vulnerability that has a fix)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: candidate:${{ matrix.app }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: List the contents (SBOM)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: candidate:${{ matrix.app }}
+          format: cyclonedx
+          output: sbom.json
+
+      - name: Push, sign and attach the SBOM
+        env:
+          REPOSITORY: ${{ steps.ecr.outputs.registry }}/gitops-platform/${{ matrix.app }}
+        run: |
+          docker tag "candidate:$APP" "$REPOSITORY:sha-$GITHUB_SHA"
+          docker push --quiet "$REPOSITORY:sha-$GITHUB_SHA" > /dev/null
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$REPOSITORY:sha-$GITHUB_SHA" | sed 's/.*@//')
+          cosign sign --yes "$REPOSITORY@$digest"
+          cosign attest --yes --type cyclonedx --predicate sbom.json "$REPOSITORY@$digest"
+          mkdir digest && echo "$APP=$digest" > "digest/$APP"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.app }}
+          path: digest
+          retention-days: 7
+
+  deploy-to-dev:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # the branch of the pull request
+      pull-requests: write
+      actions: write # starts ci for the pull request
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Get the digests
+        run: gh run download "$GITHUB_RUN_ID" --pattern 'digest-*' --dir digests
+      - name: Open a pull request
+        run: |
+          digests=$(cat digests/*/*)
+          # shellcheck disable=SC2086  # one argument for each line
+          bash scripts/set-digest.sh workloads/overlays/dev/kustomization.yaml $digests
+          bash scripts/open-deploy-pr.sh dev "${GITHUB_SHA::12}" "Images built from $GITHUB_SHA:
+          $digests
+
+          Merging starts a canary release in dev. If it is aborted, revert this pull request: see runbooks/rollout-aborted.md."

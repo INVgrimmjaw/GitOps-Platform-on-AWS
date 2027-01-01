@@ -1,0 +1,54 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+	metrics
+	servers :8080 {
+		name public
+	}
+	servers :9464 {
+		name management
+	}
+}
+
+:8080 {
+	root * /srv
+	encode zstd gzip
+	header {
+		Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	@page not path /assets/*
+	header @page Cache-Control "no-cache"
+
+	# A missing asset must be a 404, not the HTML page.
+	handle @assets {
+		file_server
+	}
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+	# During a canary, a browser can ask one version for an asset that only the other version has.
+	# That 404 must not be cached, or the page stays broken after the release.
+	handle_errors {
+		header Cache-Control "no-store"
+		header X-Content-Type-Options nosniff
+		header -Server
+		respond "{err.status_code} {err.status_text}"
+	}
+	log {
+		output stdout
+		format json
+	}
+}
+
+# Probes and metrics. The Gateway does not route to this port.
+:9464 {
+	respond /healthz 200
+	metrics /metrics
+}

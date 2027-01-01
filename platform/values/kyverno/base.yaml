@@ -1,0 +1,17 @@
+# Admission control and background reports. Mutation and cleanup controllers are not used.
+admissionController:
+  replicas: 1
+  rbac:
+    serviceAccount: { name: kyverno-admission-controller } # the AWS role is bound to this name
+  container:
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }
+  serviceMonitor: { enabled: true }
+backgroundController: { enabled: false }
+cleanupController: { enabled: false }
+reportsController:
+  enabled: true
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 256Mi }

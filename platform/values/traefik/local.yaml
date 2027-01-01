@@ -1,0 +1,4 @@
+service:
+  spec: { type: NodePort }
+ports:
+  web: { nodePort: 30080 } # published by kind on 127.0.0.1:8088

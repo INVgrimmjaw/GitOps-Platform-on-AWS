@@ -1,0 +1,52 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: delivery
+spec:
+  groups:
+    - name: delivery
+      rules:
+        - alert: RolloutAborted
+          expr: |
+            max by (exported_namespace, name) (rollout_info{phase="Degraded"}) == 1
+          labels: { severity: page }
+          annotations:
+            summary: "{{ $labels.exported_namespace }}/{{ $labels.name }}: the release was stopped and traffic is back on the stable version"
+            description: Users are protected, but Git still asks for the bad version. Revert the commit.
+            runbook: runbooks/rollout-aborted.md
+        # Stays active until Git and the cluster agree, however the difference came about.
+        - alert: ReleaseNotConverged
+          expr: |
+            max by (name, dest_namespace) (
+              argocd_app_info{project="workloads", sync_status!="Synced"}
+              or
+              argocd_app_info{project="workloads", health_status=~"Degraded|Missing|Unknown"}
+            ) == 1
+          for: 3m
+          # Survives a short gap in the metrics, for example while Argo CD restarts.
+          keep_firing_for: 5m
+          labels: { severity: page }
+          annotations:
+            summary: "{{ $labels.dest_namespace }}: what runs is not what Git asks for"
+            description: Argo CD application {{ $labels.name }} is out of sync or not healthy.
+            runbook: runbooks/release-not-converged.md
+        # Every planned pause in the release steps lasts 30 seconds. A longer one waits for a human:
+        # usually too little traffic to judge the new version.
+        - alert: RolloutWaitingForDecision
+          expr: |
+            max by (exported_namespace, name) (rollout_info{phase="Paused"}) == 1
+          for: 5m
+          labels: { severity: ticket }
+          annotations:
+            summary: "{{ $labels.exported_namespace }}/{{ $labels.name }}: the release is paused and needs a decision"
+            description: The analysis was inconclusive. That means not enough data, not a healthy version.
+            runbook: runbooks/rollout-waiting.md
+        - alert: DeliveryMetricsMissing
+          expr: |
+            absent(argocd_app_info) or absent(rollout_info)
+          for: 10m
+          labels: { severity: ticket }
+          annotations:
+            summary: Argo CD or Argo Rollouts is not sending metrics
+            description: The release alerts cannot fire until this is fixed.
+            runbook: runbooks/delivery-metrics-missing.md

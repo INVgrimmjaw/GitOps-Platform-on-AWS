@@ -1,0 +1,12 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: sample-api
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: sample-api }
+  # The pod hash separates the canary from the stable version in every query.
+  podTargetLabels: [app.kubernetes.io/name, rollouts-pod-template-hash]
+  podMetricsEndpoints:
+    - port: management
+      interval: 10s

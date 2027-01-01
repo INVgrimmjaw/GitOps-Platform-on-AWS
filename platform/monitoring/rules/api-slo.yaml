@@ -1,0 +1,129 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: sample-api-slo
+spec:
+  groups:
+    # Objective: 99.9% of requests succeed over 30 days, and 95% are answered within 200 ms.
+    - name: sample-api-slo-recording
+      rules:
+        - record: slo:api_errors:ratio_rate5m
+          expr: |
+            (
+              sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api", status_code=~"5.."}[5m]))
+              or
+              0 * sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api"}[5m]))
+            )
+            /
+            sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api"}[5m]))
+        - record: slo:api_errors:ratio_rate30m
+          expr: |
+            (
+              sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api", status_code=~"5.."}[30m]))
+              or
+              0 * sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api"}[30m]))
+            )
+            /
+            sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api"}[30m]))
+        - record: slo:api_errors:ratio_rate1h
+          expr: |
+            (
+              sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api", status_code=~"5.."}[1h]))
+              or
+              0 * sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api"}[1h]))
+            )
+            /
+            sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api"}[1h]))
+        - record: slo:api_errors:ratio_rate6h
+          expr: |
+            (
+              sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api", status_code=~"5.."}[6h]))
+              or
+              0 * sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api"}[6h]))
+            )
+            /
+            sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api"}[6h]))
+        - record: slo:api_errors:ratio_rate3d
+          expr: |
+            (
+              sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api", status_code=~"5.."}[3d]))
+              or
+              0 * sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api"}[3d]))
+            )
+            /
+            sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api"}[3d]))
+        - record: slo:api_slow:ratio_rate5m
+          expr: |
+            1 - (
+              sum by (namespace) (rate(http_request_duration_seconds_bucket{app_kubernetes_io_name="sample-api", le="0.2"}[5m]))
+              /
+              sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api"}[5m]))
+            )
+        - record: slo:api_slow:ratio_rate1h
+          expr: |
+            1 - (
+              sum by (namespace) (rate(http_request_duration_seconds_bucket{app_kubernetes_io_name="sample-api", le="0.2"}[1h]))
+              /
+              sum by (namespace) (rate(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api"}[1h]))
+            )
+        - record: slo:api_requests:increase1h
+          expr: |
+            sum by (namespace) (increase(http_request_duration_seconds_count{app_kubernetes_io_name="sample-api"}[1h]))
+
+    # A burn rate of 1 uses the 30-day error budget in exactly 30 days. Each alert needs a long
+    # window (it matters) and a short one (it is still happening). The request floor keeps one
+    # failed request on a quiet night from waking anyone.
+    - name: sample-api-slo-alerts
+      rules:
+        - alert: ApiErrorBudgetBurnFast
+          expr: |
+            slo:api_errors:ratio_rate1h > (14.4 * 0.001)
+            and slo:api_errors:ratio_rate5m > (14.4 * 0.001)
+            and slo:api_requests:increase1h > 60
+          for: 1m
+          labels: { severity: page }
+          annotations:
+            summary: "{{ $labels.namespace }}: the API fails {{ $value | humanizePercentage }} of requests"
+            description: At this rate, the 30-day error budget is gone in about 2 days.
+            runbook: runbooks/api-error-budget-burn.md
+        - alert: ApiErrorBudgetBurnMedium
+          expr: |
+            slo:api_errors:ratio_rate6h > (6 * 0.001)
+            and slo:api_errors:ratio_rate30m > (6 * 0.001)
+            and slo:api_requests:increase1h > 60
+          for: 15m
+          labels: { severity: page }
+          annotations:
+            summary: "{{ $labels.namespace }}: the API error budget is burning 6 times too fast"
+            description: At this rate, the 30-day error budget is gone in 5 days.
+            runbook: runbooks/api-error-budget-burn.md
+        - alert: ApiErrorBudgetBurnSlow
+          expr: |
+            slo:api_errors:ratio_rate3d > 0.001
+            and slo:api_errors:ratio_rate6h > 0.001
+          for: 1h
+          labels: { severity: ticket }
+          annotations:
+            summary: "{{ $labels.namespace }}: the API will miss its 30-day objective"
+            description: A small but steady share of requests fails.
+            runbook: runbooks/api-error-budget-burn.md
+        - alert: ApiLatencyHigh
+          expr: |
+            slo:api_slow:ratio_rate1h > 0.05
+            and slo:api_slow:ratio_rate5m > 0.05
+            and slo:api_requests:increase1h > 60
+          for: 2m
+          labels: { severity: page }
+          annotations:
+            summary: "{{ $labels.namespace }}: {{ $value | humanizePercentage }} of API requests take longer than 200 ms"
+            description: The objective allows 5%.
+            runbook: runbooks/api-latency-high.md
+        - alert: ApiMetricsMissing
+          expr: |
+            absent(up{app_kubernetes_io_name="sample-api"} == 1)
+          for: 5m
+          labels: { severity: page }
+          annotations:
+            summary: No API pod is sending metrics
+            description: The other API alerts and the canary analysis are blind until this is fixed.
+            runbook: runbooks/api-metrics-missing.md

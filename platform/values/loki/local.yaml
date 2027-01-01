@@ -1,0 +1,4 @@
+loki:
+  storage: { type: filesystem }
+singleBinary:
+  persistence: { size: 2Gi }

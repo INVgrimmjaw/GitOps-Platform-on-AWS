@@ -1,0 +1,36 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-non-root
+  annotations:
+    policies.kyverno.io/title: Containers do not run as root
+    policies.kyverno.io/description: A container setting overrides the pod setting, so both are checked.
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  matchConstraints:
+    # Every namespace except the platform's own. A new namespace is covered without any label.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kube-public, kube-node-lease, local-path-storage, argocd, argo-rollouts, traefik, monitoring, kyverno, external-secrets, secret-source, velero]
+    resourceRules:
+      - { apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods] }
+  variables:
+    - name: containers
+      expression: >-
+        object.spec.containers + object.spec.?initContainers.orValue([])
+    - name: podNonRoot
+      expression: >-
+        object.spec.?securityContext.?runAsNonRoot.orValue(false)
+    - name: podUser
+      expression: >-
+        object.spec.?securityContext.?runAsUser.orValue(-1)
+  validations:
+    - message: Set runAsNonRoot to true for the pod or for every container.
+      expression: >-
+        variables.containers.all(c, c.?securityContext.?runAsNonRoot.orValue(variables.podNonRoot) == true)
+    - message: User ID 0 is root and is not allowed.
+      expression: >-
+        variables.containers.all(c, c.?securityContext.?runAsUser.orValue(variables.podUser) != 0)

@@ -1,0 +1,25 @@
+# EKS. The dev cluster also hosts the prod namespace: a second cluster is out of scope for v1.
+apps:
+  storage:
+    enabled: true
+    wave: -5
+    namespace: kube-system
+    path: platform/storage
+  loki:
+    parameters:
+      loki.storage.s3.region: "{{ .Values.aws.region }}"
+      loki.storage.bucketNames.chunks: "{{ .Values.aws.logsBucket }}"
+      loki.storage.bucketNames.ruler: "{{ .Values.aws.logsBucket }}"
+      loki.storage.bucketNames.admin: "{{ .Values.aws.logsBucket }}"
+  velero:
+    enabled: true
+    parameters:
+      configuration.backupStorageLocation[0].bucket: "{{ .Values.aws.backupsBucket }}"
+      configuration.backupStorageLocation[0].config.region: "{{ .Values.aws.region }}"
+      configuration.volumeSnapshotLocation[0].config.region: "{{ .Values.aws.region }}"
+  sample-app-prod:
+    enabled: true
+    wave: 5
+    namespace: sample-prod
+    path: workloads/overlays/prod
+    workload: true

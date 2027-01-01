@@ -1,0 +1,30 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-resource-limits
+  annotations:
+    policies.kyverno.io/title: Containers have resource requests and limits
+    policies.kyverno.io/description: Without limits, one container can take all memory or CPU of a node.
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  matchConstraints:
+    # Every namespace except the platform's own. A new namespace is covered without any label.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kube-public, kube-node-lease, local-path-storage, argocd, argo-rollouts, traefik, monitoring, kyverno, external-secrets, secret-source, velero]
+    resourceRules:
+      - { apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods] }
+  variables:
+    - name: containers
+      expression: >-
+        object.spec.containers + object.spec.?initContainers.orValue([])
+  validations:
+    - message: Set CPU and memory limits for every container.
+      expression: >-
+        variables.containers.all(c, has(c.resources) && has(c.resources.limits) && 'memory' in c.resources.limits && 'cpu' in c.resources.limits)
+    - message: Set CPU and memory requests for every container.
+      expression: >-
+        variables.containers.all(c, has(c.resources) && has(c.resources.requests) && 'memory' in c.resources.requests && 'cpu' in c.resources.requests)

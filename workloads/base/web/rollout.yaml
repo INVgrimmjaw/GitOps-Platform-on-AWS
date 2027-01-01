@@ -1,0 +1,83 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: sample-web
+  labels: { app.kubernetes.io/name: sample-web }
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  # A version that does not even start is aborted too, not only one that fails its analysis.
+  progressDeadlineSeconds: 180
+  progressDeadlineAbort: true
+  selector:
+    matchLabels: { app.kubernetes.io/name: sample-web }
+  strategy:
+    canary:
+      stableService: sample-web-stable
+      canaryService: sample-web-canary
+      abortScaleDownDelaySeconds: 30
+      trafficRouting:
+        plugins:
+          argoproj-labs/gatewayAPI: { httpRoute: sample-web }
+      steps:
+        - setWeight: 10
+        - pause: { duration: 30s } # enough traffic and two scrapes before the first judgement
+        - analysis:
+            templates: [{ templateName: sample-web-canary }]
+            args: &args
+              - name: namespace
+                valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+              - name: canary-hash
+                valueFrom: { podTemplateHashValue: Latest }
+        - setWeight: 50
+        - pause: { duration: 30s }
+        - analysis:
+            templates: [{ templateName: sample-web-canary }]
+            args: *args
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: sample-web, app.kubernetes.io/part-of: sample-app }
+    spec:
+      automountServiceAccountToken: false # the pods never call the Kubernetes API
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: { matchLabels: { app.kubernetes.io/name: sample-web } }
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: web
+          image: sample-web # registry and digest are set by the overlay and by Argo CD
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: management, containerPort: 9464 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          readinessProbe:
+            httpGet: { path: /healthz, port: management }
+            periodSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /healthz, port: management }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { cpu: 500m, memory: 96Mi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: sample-web
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: sample-web }

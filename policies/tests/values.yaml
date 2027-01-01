@@ -1,0 +1,7 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: values
+namespaceSelector:
+  - { name: sample-dev, labels: { kubernetes.io/metadata.name: sample-dev } }
+  - { name: monitoring, labels: { kubernetes.io/metadata.name: monitoring } }

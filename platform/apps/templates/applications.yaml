@@ -1,0 +1,75 @@
+{{- range $name, $app := .Values.apps }}
+{{- if $app.enabled }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $name }}
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: gitops-platform
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $app.wave | quote }}
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: {{ ternary "workloads" "platform" ($app.workload | default false) }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ tpl $app.namespace $ }}
+  {{- if $app.chart }}
+  sources:
+    - repoURL: {{ $app.chart.repo }}
+      chart: {{ $app.chart.name }}
+      targetRevision: {{ $app.chart.version | quote }}
+      helm:
+        releaseName: {{ $name }}
+        valueFiles:
+          - $values/platform/values/{{ $name }}/base.yaml
+          - $values/platform/values/{{ $name }}/{{ $.Values.env }}.yaml
+        {{- with $app.parameters }}
+        parameters:
+          {{- range $key, $value := . }}
+          - name: {{ $key }}
+            value: {{ tpl $value $ | quote }}
+          {{- end }}
+        {{- end }}
+    - repoURL: {{ $.Values.repoURL }}
+      targetRevision: {{ $.Values.targetRevision }}
+      ref: values
+  {{- else }}
+  source:
+    repoURL: {{ $.Values.repoURL }}
+    targetRevision: {{ $.Values.targetRevision }}
+    path: {{ tpl $app.path $ }}
+    {{- if $app.workload }}
+    kustomize:
+      # Git holds the digest. The registry address is added here because on AWS it contains the
+      # account ID. "@*" keeps the digest from Git.
+      images:
+        - sample-api={{ $.Values.imageRegistry }}/gitops-platform/api@*
+        - sample-web={{ $.Values.imageRegistry }}/gitops-platform/web@*
+    {{- end }}
+  {{- end }}
+  {{- if $app.workload }}
+  ignoreDifferences:
+    # During a canary, Argo Rollouts owns the traffic weights. Without this, self-heal would
+    # reset them to the values in Git.
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      jqPathExpressions:
+        - .spec.rules[].backendRefs[].weight
+  {{- end }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: 10
+      backoff: { duration: 15s, factor: 2, maxDuration: 3m }
+{{- end }}
+{{- end }}

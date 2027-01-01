@@ -1,0 +1,5 @@
+# Bucket names and region are added by the platform-apps chart: they contain the account ID.
+loki:
+  storage: { type: s3 }
+singleBinary:
+  persistence: { size: 5Gi, storageClass: gp3 }

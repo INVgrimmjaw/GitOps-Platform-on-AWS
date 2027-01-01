@@ -1,0 +1,9 @@
+# Access comes from EKS Pod Identity. Bucket and region are added by the platform-apps chart.
+serviceAccount: { server: { name: velero } }
+credentials: { useSecret: false }
+snapshotsEnabled: true
+configuration:
+  backupStorageLocation:
+    - { name: default, provider: aws, default: true }
+  volumeSnapshotLocation:
+    - { name: default, provider: aws }

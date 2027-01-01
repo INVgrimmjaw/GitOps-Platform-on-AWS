@@ -1,0 +1,22 @@
+# Copy to terraform.tfvars (ignored by Git) and fill in.
+
+# curl https://checkip.amazonaws.com
+api_allowed_cidrs = ["203.0.113.10/32"]
+
+# aws sts get-caller-identity --query Arn   (for an assumed role, use the ARN of the role itself)
+admin_principal_arns = { me = "arn:aws:iam::111122223333:user/me" }
+
+# gh api repos/OWNER/REPO --jq '.owner.id, .id'
+# The IDs are required for repositories created after 2026-07-15.
+github = {
+  owner         = "your-github-name"
+  repository    = "gitops-platform"
+  owner_id      = 123456
+  repository_id = 456789
+}
+
+# terraform -chdir=infra/bootstrap output
+state = {
+  bucket_arn  = "arn:aws:s3:::gitops-platform-tfstate-111122223333"
+  kms_key_arn = "arn:aws:kms:ap-south-1:111122223333:key/00000000-0000-0000-0000-000000000000"
+}

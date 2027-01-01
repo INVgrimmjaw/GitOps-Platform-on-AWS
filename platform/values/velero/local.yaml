@@ -1,0 +1,11 @@
+# VersityGW in a container next to the cluster plays the role of S3 (scripts/local-up.sh --with-backup).
+# The credentials are created by that script and protect nothing but this throwaway store.
+credentials: { useSecret: true, existingSecret: velero-local-store }
+snapshotsEnabled: false
+configuration:
+  backupStorageLocation:
+    - name: default
+      provider: aws
+      bucket: velero
+      default: true
+      config: { region: us-east-1, s3ForcePathStyle: "true", s3Url: "http://objects.local:7070" }

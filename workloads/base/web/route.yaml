@@ -1,0 +1,16 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: sample-web
+spec:
+  parentRefs:
+    - { name: public, namespace: traefik }
+  hostnames: [sample.example.internal] # set by each overlay
+  rules:
+    - matches:
+        - path: { type: PathPrefix, value: / }
+      backendRefs:
+        # Starting point only. Argo Rollouts changes the weights during a release, and Argo CD is
+        # told to leave them alone.
+        - { name: sample-web-stable, port: 80, weight: 100 }
+        - { name: sample-web-canary, port: 80, weight: 0 }

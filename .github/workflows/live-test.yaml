@@ -1,0 +1,69 @@
+name: live-test
+
+# Starts the whole local platform on the runner and practises every failure in it. Started by hand,
+# because it takes about an hour. The times in the README come from the reports of this workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      drills:
+        description: Drills to run, in this order
+        default: quiet-release unsigned-image bad-release rotate-secret fault-alert metrics-down deleted-namespace restore node-loss
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26 }
+      - name: Start the platform
+        run: |
+          kind version && kubectl version --client
+          bash scripts/local-up.sh --profile full --with-backup
+      - name: Show what runs
+        run: |
+          bash scripts/status.sh
+          kubectl --kubeconfig .local/kubeconfig -n sample-local get rollouts,pods
+      - name: Run the drills
+        env:
+          DRILLS: ${{ inputs.drills }}
+        run: |
+          failed=""
+          for drill in $DRILLS; do
+            echo "::group::$drill"
+            bash scripts/drill.sh "$drill" || failed="$failed $drill"
+            echo "::endgroup::"
+          done
+          [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
+      - name: Show the reports
+        if: always()
+        run: cat .local/reports/*.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Explain a failure
+        if: failure()
+        run: |
+          kc() { kubectl --kubeconfig .local/kubeconfig "$@"; }
+          kc get applications -n argocd || true
+          kc get pods -A || true
+          kc get events -A --sort-by=.lastTimestamp | tail -60 || true
+          kc get applications -n argocd -o json | node -e '
+            const apps = JSON.parse(require("fs").readFileSync(0)).items;
+            for (const a of apps) if (a.status?.health?.status !== "Healthy" || a.status?.sync?.status !== "Synced")
+              console.log(a.metadata.name, JSON.stringify({ conditions: a.status?.conditions, operation: a.status?.operationState?.message, resources: a.status?.resources?.filter((r) => r.health && r.health.status !== "Healthy" || r.status !== "Synced") }, null, 1));' || true
+          for app in argo-rollouts kyverno traefik; do kc logs -n "$app" -l "app.kubernetes.io/name=$app" --tail=40 --all-containers || true; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: drill-reports
+          path: .local/reports
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 30

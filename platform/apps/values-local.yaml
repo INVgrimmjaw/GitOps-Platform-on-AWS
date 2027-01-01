@@ -1,0 +1,2 @@
+# kind cluster, everything except backups (start with --with-backup to add them).
+apps: {}

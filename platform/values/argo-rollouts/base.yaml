@@ -1,0 +1,37 @@
+controller:
+  replicas: 1
+  metrics:
+    enabled: true
+    serviceMonitor: { enabled: true }
+  # The plugin comes from a pinned image, not from a download when the controller starts. A GitHub
+  # outage can then not stop the controller.
+  initContainers:
+    - name: gateway-api-plugin
+      image: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi:v0.18.0
+      command: ["/bin/sh", "-c", "cp /bin/rollouts-plugin-trafficrouter-gatewayapi /plugins/"]
+      volumeMounts:
+        - { name: plugins, mountPath: /plugins }
+  trafficRouterPlugins:
+    - name: argoproj-labs/gatewayAPI
+      location: file:///plugins/rollouts-plugin-trafficrouter-gatewayapi
+  volumes:
+    - { name: plugins, emptyDir: {} }
+  volumeMounts:
+    - { name: plugins, mountPath: /plugins }
+  resources:
+    requests: { cpu: 50m, memory: 96Mi }
+    limits: { memory: 256Mi }
+providerRBAC:
+  enabled: true
+  providers:
+    istio: false
+    smi: false
+    ambassador: false
+    awsLoadBalancerController: false
+    awsAppMesh: false
+    traefik: false
+    apisix: false
+    contour: false
+    glooPlatform: false
+    gatewayAPI: true
+dashboard: { enabled: false }

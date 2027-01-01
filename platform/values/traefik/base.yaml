@@ -1,0 +1,32 @@
+# Gateway API only. The other providers stay off, so there is one way to route traffic.
+providers:
+  kubernetesGateway: { enabled: true }
+  kubernetesCRD: { enabled: false }
+  kubernetesIngress: { enabled: false }
+ingressClass: { enabled: false }
+ingressRoute:
+  dashboard: { enabled: false }
+gateway:
+  name: public
+  listeners:
+    web:
+      port: 8000
+      protocol: HTTP
+      # Only namespaces with this label may publish routes.
+      namespacePolicy:
+        from: Selector
+        selector:
+          matchLabels: { gateway-access: "true" }
+ports:
+  websecure:
+    expose: { default: false }
+metrics:
+  prometheus:
+    service: { enabled: true }
+    serviceMonitor: { enabled: true }
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { memory: 192Mi }

@@ -1,0 +1,22 @@
+# Sized for a laptop. The kind control plane is not worth watching.
+defaultRules: { create: false }
+kubeEtcd: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }
+kubeApiServer: { enabled: false }
+coreDns: { enabled: false }
+nodeExporter: { enabled: false }
+prometheus:
+  prometheusSpec:
+    retention: 12h
+    resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 768Mi } }
+alertmanager:
+  alertmanagerSpec:
+    resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 96Mi } }
+prometheusOperator:
+  resources: { requests: { cpu: 20m, memory: 48Mi }, limits: { memory: 128Mi } }
+grafana:
+  resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 384Mi } }
+kube-state-metrics:
+  resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
