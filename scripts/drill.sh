@@ -39,6 +39,7 @@ revision() { kc -n "$NS" get rollout sample-api -o jsonpath='{.metadata.annotati
 healthy() { [ "$(phase sample-api)" = Healthy ]; }
 firing() { prom_query "ALERTS{alertname=\"$1\",alertstate=\"firing\"}" | grep "\"$1\"" >/dev/null; }
 api_status() { curl -fsS -H 'Host: sample.localhost' "http://127.0.0.1:$GATEWAY_PORT/api/status"; }
+api_must_answer() { api_status >/dev/null 2>&1 || die "the API must answer before this drill"; }
 
 load_pid=""
 start_load() { node "$ROOT/scripts/load.mjs" "$@" > "$STATE/reports/load.json" & load_pid=$!; }
@@ -160,6 +161,7 @@ YAML
     finish PASS "the new value arrived after $((SECONDS - begin))s, in the same pods"
     ;;
   restore)
+    api_must_answer
     kc -n velero get deployment velero >/dev/null 2>&1 || die "start the platform with: scripts/local-up.sh --with-backup"
     backup="drill-$(date +%s)"
     kc -n "$NS" create configmap drill-marker --from-literal=value="$backup" --dry-run=client -o yaml | kc apply -f - >/dev/null
@@ -190,8 +192,9 @@ YAML
     finish PASS "recovery took $((SECONDS - lost))s from the deletion to the first answer"
     ;;
   deleted-namespace)
-    kc delete namespace "$NS" --wait=true --timeout=180s >/dev/null
+    api_must_answer
     lost=$SECONDS
+    kc delete namespace "$NS" --wait=true --timeout=180s >/dev/null
     note "deleted the namespace $NS"
     wait_for 420 "the API answers" api_status
     finish PASS "Argo CD rebuilt the namespace from Git in $((SECONDS - lost))s"
@@ -210,15 +213,16 @@ YAML
       [ $((SECONDS - begin)) -lt 480 ] || finish FAIL "the release was neither aborted nor promoted"
       sleep 4
     done
-    note "aborted at $(weight sample-api)%"
+    note "aborted: all traffic is on the stable version"
     set_env_in_git 3 FAULT_LATENCY_MS 0
     wait_for 300 "the rollout is healthy again" healthy
     finish PASS "a release that cannot be measured is not promoted"
     ;;
   node-loss)
+    api_must_answer
     node_name=$(kind get nodes --name "$CLUSTER" | head -1)
-    dk restart "$node_name" >/dev/null
     lost=$SECONDS
+    dk restart "$node_name" >/dev/null
     note "restarted $node_name: every pod of the cluster is gone for a moment"
     wait_for 600 "the API answers" api_status
     note "the API answers"

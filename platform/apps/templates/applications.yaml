@@ -12,6 +12,12 @@ metadata:
     argocd.argoproj.io/sync-wave: {{ $app.wave | quote }}
   finalizers:
     - resources-finalizer.argocd.argoproj.io
+    {{- if $app.preDeleteHooks }}
+    # Argo CD adds these itself when a chart has clean-up jobs. Without them here, the root
+    # application removes them again every few minutes.
+    - pre-delete-finalizer.argocd.argoproj.io
+    - pre-delete-finalizer.argocd.argoproj.io/cleanup
+    {{- end }}
 spec:
   project: {{ ternary "workloads" "platform" ($app.workload | default false) }}
   destination:
@@ -68,8 +74,23 @@ spec:
       - CreateNamespace=true
       - ServerSideApply=true
       - RespectIgnoreDifferences=true
+    {{- if $app.workload }}
+    # The namespace is described here and not in workloads/. Self-heal repairs only what was missing
+    # when it started. With the namespace among the manifests, a deleted namespace never came back:
+    # its contents disappear first, and every retry left the namespace itself out.
+    managedNamespaceMetadata:
+      labels:
+        app.kubernetes.io/part-of: sample-app
+        gateway-access: "true"
+        # The built-in Kubernetes check for non-root, no extra capabilities and no host access.
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/warn: restricted
+    {{- end }}
     retry:
-      limit: 10
+      # Without an end: after the last attempt, Argo CD would never try the same commit again.
+      limit: -1
+      # A new commit replaces the failing one at the next attempt.
+      refresh: true
       backoff: { duration: 15s, factor: 2, maxDuration: 3m }
 {{- end }}
 {{- end }}

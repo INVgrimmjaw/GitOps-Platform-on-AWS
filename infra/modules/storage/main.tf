@@ -23,6 +23,9 @@ resource "aws_s3_bucket_public_access_block" "this" {
   restrict_public_buckets = true
 }
 
+# Encrypted with the key of S3. An own KMS key would cost 1 USD a month and add decrypt rights to
+# two pod roles. The buckets are private, and only those roles can read them.
+#trivy:ignore:AWS-0132
 resource "aws_s3_bucket_server_side_encryption_configuration" "this" {
   for_each = aws_s3_bucket.this
   bucket   = each.value.id

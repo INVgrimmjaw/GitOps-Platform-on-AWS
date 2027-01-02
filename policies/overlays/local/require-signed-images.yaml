@@ -20,6 +20,8 @@ spec:
           values: [kube-system, kube-public, kube-node-lease, local-path-storage, argocd, argo-rollouts, traefik, monitoring, kyverno, external-secrets, secret-source, velero]
     resourceRules:
       - { apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods] }
+  # The registry on this computer speaks plain HTTP. The policy for AWS does not have this switch.
+  credentials: { allowInsecureRegistry: true }
   matchImageReferences:
     - glob: "*"
   validationConfigurations: { required: true, verifyDigest: true, mutateDigest: false }

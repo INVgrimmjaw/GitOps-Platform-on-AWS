@@ -13,6 +13,10 @@ locals {
   partition = data.aws_partition.current.partition
   region    = data.aws_region.current.region
 
+  # Built from known values and not read from the resource: the whole trust policy is then visible in
+  # the plan, before anything is applied.
+  github_provider_arn = "arn:${local.partition}:iam::${local.account}:oidc-provider/token.actions.githubusercontent.com"
+
   # GitHub changed the subject format: repositories created, renamed or transferred after
   # 2026-07-15 put the owner and repository IDs in it. A trust policy in the old format would never
   # match for those, so the IDs are used when they are given.
@@ -40,7 +44,7 @@ data "aws_iam_policy_document" "github_trust" {
     actions = ["sts:AssumeRoleWithWebIdentity"]
     principals {
       type        = "Federated"
-      identifiers = [aws_iam_openid_connect_provider.github.arn]
+      identifiers = [local.github_provider_arn]
     }
     condition {
       test     = "StringEquals"
@@ -60,6 +64,7 @@ resource "aws_iam_role" "github" {
   name                 = "${var.name}-github-${each.key}"
   assume_role_policy   = each.value.json
   max_session_duration = 3600
+  depends_on           = [aws_iam_openid_connect_provider.github]
 }
 
 data "aws_iam_policy_document" "publish" {

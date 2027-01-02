@@ -61,7 +61,7 @@ YAML
   cat <<YAML
   syncPolicy:
     automated: { prune: true, selfHeal: true }
-    retry: { limit: 10, backoff: { duration: 15s, factor: 2, maxDuration: 3m } }
+    retry: { limit: -1, refresh: true, backoff: { duration: 15s, factor: 2, maxDuration: 3m } }
 YAML
 } > "$STATE/root-application.yaml"
 kc apply -f "$STATE/root-application.yaml"

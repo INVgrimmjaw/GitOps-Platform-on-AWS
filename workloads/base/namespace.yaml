@@ -1,9 +1,0 @@
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: sample # each overlay sets the real name
-  labels:
-    gateway-access: "true"
-    # The built-in Kubernetes check for non-root, no extra capabilities and no host access.
-    pod-security.kubernetes.io/enforce: restricted
-    pod-security.kubernetes.io/warn: restricted

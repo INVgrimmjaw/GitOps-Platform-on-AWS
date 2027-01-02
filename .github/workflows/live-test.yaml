@@ -1,7 +1,7 @@
 name: live-test
 
 # Starts the whole local platform on the runner and practises every failure in it. Started by hand,
-# because it takes about an hour. The times in the README come from the reports of this workflow.
+# because it takes about half an hour. The times in the README come from the reports of this workflow.
 on:
   workflow_dispatch:
     inputs:
@@ -33,6 +33,12 @@ jobs:
         run: |
           bash scripts/status.sh
           kubectl --kubeconfig .local/kubeconfig -n sample-local get rollouts,pods
+      - name: Check that nothing drifts from Git for a minute
+        run: |
+          for _ in $(seq 12); do
+            bash scripts/status.sh --quiet || { bash scripts/status.sh; echo "::error::an application does not stay in sync"; exit 1; }
+            sleep 5
+          done
       - name: Run the drills
         env:
           DRILLS: ${{ inputs.drills }}
@@ -44,6 +50,14 @@ jobs:
             echo "::endgroup::"
           done
           [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
+      - name: Take the pictures for the README
+        env:
+          PLAYWRIGHT_DIR: ${{ runner.temp }}/playwright
+        run: |
+          npm install --silent --no-save --prefix "$PLAYWRIGHT_DIR" playwright-core@1.66.1
+          node scripts/screenshots.mjs screenshots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: screenshots, path: screenshots, retention-days: 30 }
       - name: Show the reports
         if: always()
         run: cat .local/reports/*.md >> "$GITHUB_STEP_SUMMARY" || true
@@ -58,6 +72,9 @@ jobs:
             const apps = JSON.parse(require("fs").readFileSync(0)).items;
             for (const a of apps) if (a.status?.health?.status !== "Healthy" || a.status?.sync?.status !== "Synced")
               console.log(a.metadata.name, JSON.stringify({ conditions: a.status?.conditions, operation: a.status?.operationState?.message, resources: a.status?.resources?.filter((r) => r.health && r.health.status !== "Healthy" || r.status !== "Synced") }, null, 1));' || true
+          kc get pods -A --no-headers | awk '$4 ~ /BackOff|Error/ { print $1, $2 }' | while read -r ns pod; do
+            echo "== logs of $ns/$pod"; kc logs -n "$ns" "$pod" --all-containers --previous --tail=25 || kc describe pod -n "$ns" "$pod" | tail -25
+          done
           for app in argo-rollouts kyverno traefik; do kc logs -n "$app" -l "app.kubernetes.io/name=$app" --tail=40 --all-containers || true; done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

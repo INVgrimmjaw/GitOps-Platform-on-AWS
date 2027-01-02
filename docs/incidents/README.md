@@ -1,15 +1,15 @@
 # Incident reports
 
-**Planned.** No game day has been run yet, so there are no reports. Results are added only after a drill was really carried out.
+Written after drills that were really carried out, with the times from their reports. All of them ran on a local cluster. The game day on EKS is **planned**.
 
-Each drill prints its result and writes the measured times to `.local/reports/`. Copy the facts into a new file here, named `YYYY-MM-DD-short-name.md`.
-
-| Situation | Drill | Report |
+| Situation | Result | Report |
 |---|---|---|
-| Bad release | `scripts/drill.sh bad-release` | not run yet |
-| Deleted namespace | `scripts/drill.sh deleted-namespace` | not run yet |
-| Failed dependency (Prometheus) | `scripts/drill.sh metrics-down` | not run yet |
-| Node loss | `scripts/drill.sh node-loss`, and on EKS: terminate one instance | not run yet |
+| Bad release | Aborted after 51 s | [2027-01-02](2027-01-02-bad-release.md) |
+| Deleted namespace | Failed at first, fixed, then rebuilt in 84 s | [2027-01-01](2027-01-01-deleted-namespace.md) |
+| Failed dependency (Prometheus) | Release aborted, not promoted | [2027-01-02](2027-01-02-metrics-down.md) |
+| Node loss | Recovered in 93 s | [2027-01-02](2027-01-02-node-loss.md) |
+
+Each drill writes its times to `.local/reports/`. Copy the facts into a new file here, named `YYYY-MM-DD-short-name.md`.
 
 ## Template
 

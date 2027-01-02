@@ -28,6 +28,7 @@ Settings chosen on 2027-01-01, when the whole specification was built in one go 
 | Access for GitHub | OIDC. Publish only from `main`, plan only from a protected environment | No stored keys. Pull requests cannot push images |
 | Extra modules | `bootstrap` and `storage`, not in the specified layout | The state bucket and the budget must exist first. Logs and backups need buckets |
 | Secret value | Entered by you after `apply`. Terraform creates only the empty container | The value never reaches Git or the state |
+| Encryption of logs and backups | S3-managed key (the Terraform state has its own KMS key) | An own key costs 1 USD a month and widens two pod roles |
 | ECR clean-up | Keeps the newest images. Untagged images are not expired | Signatures can look untagged, and deleting them would block deployments |
 
 ## Delivery
@@ -40,7 +41,9 @@ Settings chosen on 2027-01-01, when the whole specification was built in one go 
 | Too little traffic | Under 20 requests a minute: the release waits for a person | [ADR 2](docs/adr/0002-three-result-analysis.md) |
 | Both apps are canaries | The web page too, not only the API | The same protection for both |
 | Git after an abort | You revert. Nothing does it for you | [ADR 3](docs/adr/0003-git-revert-repairs-an-abort.md) |
-| Argo CD sync | Automatic, with self-heal and prune, checks Git every 60 seconds | Git is the only source. No webhook is needed |
+| Argo CD sync | Automatic, with self-heal and prune, checks Git about every minute | Git is the only source. No webhook is needed |
+| Failed syncs | Repeated without an end, always with the newest commit | With a limit, Argo CD gives up on a commit for good, also when only an outage was to blame |
+| Workload namespaces | Created by Argo CD from the settings in `platform/apps`, not from a file in `workloads` | A drill showed that a deleted namespace did not come back otherwise. The price: a changed label on the namespace is repaired only at the next sync |
 | Argo CD parts removed | Dex, notifications, ApplicationSet controller | Not used. Saves memory |
 | Prod | A namespace on the dev cluster, promoted by pull request | One set of infrastructure. [ADR 8](docs/adr/0008-prod-is-a-namespace.md) |
 | Not in v1 | Autoscaling, trace storage (traces become metrics only) | Memory and cost. Labelled as planned in the README |
@@ -64,6 +67,7 @@ Settings chosen on 2027-01-01, when the whole specification was built in one go 
 | Git and registry | Two small containers next to the cluster | No GitHub and no push for experiments. [ADR 7](docs/adr/0007-local-git-server.md) |
 | kubeconfig | `.local/kubeconfig`, never `~/.kube/config` | The scripts cannot hit another cluster by mistake |
 | Profiles | `lite` when Docker has less than 6 GB, otherwise `full` | This computer gives Docker 2.8 GB |
+| Registry name | `registry.localhost:5000` | Kyverno 1.20 can read cosign 3 signatures from a registry without HTTPS only if its name ends in `.localhost` |
 | Backup storage | VersityGW, a small S3 server, with `--with-backup` | MinIO no longer publishes community images |
 | Ports | 8088 (apps), 5011 (registry), on 127.0.0.1 only | Less likely to be in use |
 
@@ -78,9 +82,18 @@ Looked up on 2027-01-01 and pinned: images by digest, GitHub Actions by commit, 
 | Node.js 26 | 24 | The current long-term version |
 | Distroless images | Alpine | No shell or package manager in the running container |
 | Caddy for the web page | nginx | Has request metrics built in, which the canary needs |
+| OpenTelemetry collector, `contrib` edition | `k8s` edition | Only `contrib` can hand its metrics to Prometheus |
 | Kyverno CEL policies | `ClusterPolicy` | Kyverno 1.20 refuses to create the old type |
 
 All platform versions are in `platform/apps/values.yaml`, tools in `scripts/lib/versions.sh`.
+
+## Live test
+
+| Setting | Value | Why |
+|---|---|---|
+| Where | A GitHub runner, with the workflow `live-test` | This computer has too little free memory for the cluster. Runners are free for public repositories |
+| When | Started by hand, not for each change | It takes about half an hour |
+| Measured times | Only from the reports of this workflow | Rule 9 of the specification: no invented numbers |
 
 ## Repositories
 

@@ -4,7 +4,7 @@ A Kubernetes platform where Git is the only way to deploy, and where a bad relea
 
 The same configuration is made for a free cluster on your computer (kind) and for Amazon EKS.
 
-> **Status:** the code for all milestones is written, and it passes every check that works without a cluster. It has **not been run on a live cluster or in AWS yet**. See [Status](#status).
+> **Status:** the whole platform runs on a local cluster (kind), and all nine failure drills pass there. The AWS part is written and tested without an account, but **nobody has applied it yet**. See [Status](#status).
 
 ## The problem
 
@@ -13,6 +13,10 @@ Manual deployments leave no record, drift away from what was reviewed, and reach
 - **What is running?** Exactly what Git says, by image digest. Argo CD repairs manual changes.
 - **Is the new version good?** Measurements decide, not hope. Too little traffic counts as "unknown", never as "healthy".
 - **Who built this image?** Only images signed by this repository's own workflow may start.
+
+![Grafana dashboard during a bad release: about half of the requests to the new pods fail, the old version keeps answering](docs/images/bad-release-dashboard.png)
+
+*The drill `bad-release`. Top right: the new pods fail about half of their requests and are gone after a minute. Top left: the old version keeps answering.*
 
 ## Architecture
 
@@ -33,7 +37,7 @@ flowchart LR
     kyv[Kyverno] -->|checks every new pod| ro
     eso[External Secrets] -->|mounted file| stable
   end
-  git -->|checked every 60 s| argo
+  git -->|checked about every minute| argo
   reg -->|pulled by digest| cluster
   users[Users] --> gw
   sm[(AWS Secrets Manager)] --> eso
@@ -101,7 +105,7 @@ policies                what may run, with tests
 scripts                 start, release, check, drills, clean up
 .github/workflows       ci, release, promote, live-test
 runbooks                what to do for each alert
-docs                    specification, decisions, AWS setup, costs, incidents
+docs                    specification, decisions, AWS setup, costs, incidents, pictures
 ```
 
 ## Run it locally
@@ -139,7 +143,7 @@ bash scripts/validate.sh                    # everything else, needs only Docker
 bash scripts/validate.sh alerts policies    # or only some of the checks
 ```
 
-On GitHub, [ci](.github/workflows/ci.yaml) runs all of this for each pull request and each push to `main`. [live-test](.github/workflows/live-test.yaml), started by hand, creates the whole local platform on a runner and carries out every drill.
+On GitHub, [ci](.github/workflows/ci.yaml) runs all of this for each pull request and each push to `main`. [live-test](.github/workflows/live-test.yaml), started by hand, creates the whole local platform on a runner, carries out every drill and takes the pictures. It needs about half an hour.
 
 `validate.sh` lints scripts and workflows, renders every chart, compares all manifests with their schemas, tests policies, alerts and canary queries, tests the Terraform code with fake credentials, and looks for insecure settings and secrets.
 
@@ -164,22 +168,52 @@ Setup steps: [docs/aws-setup.md](docs/aws-setup.md). Estimated cost: **about 0.2
 - **Metrics are kept for 7 days** on AWS. The 30-day target is watched through burn rates.
 - Old assets of the web page can be missing for a moment during a canary. The browser then needs a reload.
 
-Planned: alert receiver, public endpoint with TLS, separate prod cluster, autoscaling, trace storage, screenshots.
+Planned: alert receiver, public endpoint with TLS, separate prod cluster, autoscaling, trace storage.
 
 ## Status
 
-Last checked on 2027-01-01.
+Last checked on 2027-01-02.
 
 | Milestone | State | Missing |
 |---|---|---|
 | 1. Sample app | **Finished** | |
-| 2. Local platform | Code complete | First start on kind |
-| 3. Observability | Code complete, alerts tested with simulated metrics | Drill `fault-alert` |
-| 4. Canary releases | Code complete, queries tested with simulated metrics | Drills `bad-release` and `quiet-release` |
-| 5. Policy and supply chain | Code complete, three of four policies tested | Drill `unsigned-image`, first run of the workflows |
-| 6. AWS | Code complete. 2 of 7 Terraform configurations tested, without an account | Real plan, review, apply |
-| 7. Secrets and backup | Code complete | Drills `rotate-secret` and `restore` |
-| 8. Game day | **Planned.** The drills are written | Running them, and the [incident reports](docs/incidents/README.md) |
+| 2. Local platform | **Finished** | |
+| 3. Observability | **Finished** | |
+| 4. Canary releases | **Finished** | |
+| 5. Policy and supply chain | Works on the local cluster | First run of `release` and `promote`. They need the AWS registry |
+| 6. AWS | Code complete, tested with fake credentials | Real plan, review, apply |
+| 7. Secrets and backup | Works on the local cluster | The same on AWS |
+| 8. Game day | Done on the local cluster, with [incident reports](docs/incidents/README.md) | The same on EKS, and a check that `cloud-down` leaves nothing behind |
+
+![Argo CD lists the parts of the platform, all healthy and synced](docs/images/argo-cd.png)
+
+### Measured on a live cluster
+
+All values come from [one run of live-test](https://github.com/INVgrimmjaw/GitOps-Platform-on-AWS/actions/runs/53247909634) on a GitHub runner with kind. It is one run on one node, not a benchmark. Each drill is `scripts/drill.sh NAME`.
+
+| Drill | What happened | Time |
+|---|---|---|
+| (start) | `scripts/local-up.sh --profile full --with-backup`, from nothing to everything healthy | 7 min 13 s |
+| `bad-release` | A version that fails half of its requests was aborted, with at most 10% of the traffic. 153 of 8400 requests failed | 51 s |
+| `quiet-release` | Without traffic, the release waited at 10% for a person | |
+| `metrics-down` | Without Prometheus, the release was aborted and not promoted | 63 s |
+| `unsigned-image` | The signed image was accepted, the unsigned one rejected | |
+| `fault-alert` | 30% injected errors raised the error alert, and not the one for latency | 101 s |
+| `rotate-secret` | A new secret value reached the app in the same pods | 84 s |
+| `deleted-namespace` | Argo CD rebuilt the whole namespace from Git | 84 s |
+| `restore` | Velero brought the namespace back, with an object that is not in Git | 39 s |
+| `node-loss` | The only node restarted, and everything recovered | 93 s |
+
+A change in Git started a rollout after 35 to 127 seconds (eight measurements in five runs).
+
+### Reliability targets
+
+| Target | Measured |
+|---|---|
+| API: 99.9% success over 30 days, p95 under 200 ms | Not measured. It needs 30 days of operation |
+| Bad release aborted in under 5 minutes, with at most 10% of the traffic | **Met** on kind: 51 s, 10% |
+| Empty AWS account to working platform | Not measured yet |
+| Restore into a clean cluster | Not measured yet. Restoring a deleted namespace in the same cluster took 39 s |
 
 ### Check results
 
@@ -190,16 +224,7 @@ Last checked on 2027-01-01.
 | Images, restricted like in the cluster | `scripts/image-smoke-test.sh` | both pass |
 | Policies | `scripts/validate.sh policies` | 14 of 14 |
 | Alerts and canary queries | `scripts/validate.sh alerts` | 21 rules, all tests pass |
-| Charts and manifests | `scripts/validate.sh manifests` | 8 charts in 2 environments, 129 resources valid |
+| Charts and manifests | `scripts/validate.sh manifests` | 8 charts in 2 environments, all resources match their schemas |
 | Scripts and workflows | `scripts/validate.sh scripts workflows` | pass |
-| Terraform | `scripts/validate.sh terraform` | **incomplete**: `network` (4 of 4) and `registry` (1 of 1) pass. `storage`, `identity`, `cluster`, `bootstrap` and `envs/dev` have not been tested: the computer had too little memory to start the AWS provider |
-| Insecure settings and secrets | `scripts/validate.sh security` | not run yet |
-
-### Reliability targets
-
-| Target | Measured |
-|---|---|
-| API: 99.9% success over 30 days, p95 under 200 ms | not measured yet |
-| Bad release aborted in under 5 minutes, with at most 10% of the traffic | not measured yet |
-| Empty AWS account to working platform | not measured yet |
-| Restore into a clean cluster | not measured yet |
+| Terraform | `scripts/validate.sh terraform` | all 7 configurations pass, with fake credentials |
+| Insecure settings and secrets | `scripts/validate.sh security` | pass |

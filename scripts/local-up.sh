@@ -43,7 +43,7 @@ log "cluster context: kind-$CLUSTER (in .local/kubeconfig)"
 # --- registry and Git server, on the network of the cluster --------------------------------------
 if ! running "$REGISTRY_CONTAINER"; then
   dk rm -f "$REGISTRY_CONTAINER" >/dev/null 2>&1 || true
-  dk run -d --name "$REGISTRY_CONTAINER" --restart unless-stopped --network kind --network-alias registry.local \
+  dk run -d --name "$REGISTRY_CONTAINER" --restart unless-stopped --network kind --network-alias registry.localhost \
     -p "127.0.0.1:$REGISTRY_PORT:5000" -v gitops-platform-registry:/var/lib/registry --memory 128m "$REGISTRY_IMAGE" >/dev/null
 fi
 if ! running "$GIT_CONTAINER"; then

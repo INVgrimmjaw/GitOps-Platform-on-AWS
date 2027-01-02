@@ -1,6 +1,6 @@
 # AWS setup
 
-**Status: written without an AWS account. Nobody has applied it yet.** Run `bash scripts/validate.sh terraform` first: on the day this was written, only two of the seven Terraform configurations had been tested (see the [README](../README.md#status)). Expect to fix small things on the first real run.
+**Status: written without an AWS account. Nobody has applied it yet.** All seven Terraform configurations pass their tests, but with fake credentials, so AWS itself has not accepted anything. Expect to fix small things on the first real run.
 
 You run every step that creates or deletes something. Read [the cost estimate](cost-estimate.md) first: about 0.27 USD per hour.
 

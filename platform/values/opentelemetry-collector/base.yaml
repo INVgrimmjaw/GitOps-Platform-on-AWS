@@ -1,6 +1,7 @@
 # One collector on each node: reads container logs and receives traces from the applications.
 mode: daemonset
-image: { repository: otel/opentelemetry-collector-k8s }
+# The full edition: the smaller "k8s" edition has no exporter for Prometheus.
+image: { repository: otel/opentelemetry-collector-contrib }
 presets:
   logsCollection: { enabled: true }
   kubernetesAttributes: { enabled: true }

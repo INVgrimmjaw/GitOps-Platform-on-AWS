@@ -78,6 +78,15 @@ check_manifests() {
     done
     [ -z "$failed" ] || { echo "charts that do not render:$failed" >&2; exit 1; }' > "$out/charts.yaml"
 
+  # Alertmanager does not start with an invalid configuration, for example an undefined receiver.
+  grep -m1 'alertmanager.yaml: ' "$out/charts.yaml" | sed 's/.*alertmanager.yaml: *"\{0,1\}\([^"]*\).*/\1/' | base64 -d > "$out/alertmanager.yaml"
+  in_container "$ALERTMANAGER_IMAGE" /bin/amtool "$out/alertmanager.yaml" check-config "$out/alertmanager.yaml"
+
+  # The collector does not start if its edition lacks a component that the configuration uses.
+  awk '/^  relay: \|/ { found = 1; next } found && !/^    / { exit } found { print substr($0, 5) }' "$out/charts.yaml" |
+    sed -E 's/\$\{env:[A-Z0-9_]+\}/127.0.0.1/; s/node_from_env_var: .*/node: example/' > "$out/collector.yaml"
+  in_container "$COLLECTOR_IMAGE" /otelcol-contrib "$out/collector.yaml" validate --config="$out/collector.yaml"
+
   # Compare with the schemas of Kubernetes and of each custom resource.
   for file in "$out"/{workloads,policies,secrets,apps}-*.yaml "$out/monitoring.yaml" "$out/storage.yaml"; do echo "---"; cat "$file"; done |
     dk run --rm -i "$KUBECONFORM_IMAGE" -strict -summary -output text \
@@ -114,9 +123,9 @@ check_terraform() {
     mkdir -p "$TF_PLUGIN_CACHE_DIR" "$TF_DATA_ROOT" && sh scripts/tf-test.sh'
 }
 
-check_security() {
+check_security() { # without the test pods: most of them are insecure on purpose
   in_container "$TRIVY_IMAGE" "" "app infra workloads platform policies scripts docs README.md" \
-    fs --scanners misconfig,secret --severity HIGH,CRITICAL --exit-code 1 --cache-dir /cache/trivy --quiet .
+    fs --skip-files policies/tests/pods.yaml --scanners misconfig,secret --severity HIGH,CRITICAL --exit-code 1 --cache-dir /cache/trivy --quiet .
 }
 
 if [ "${1:-}" = --one ]; then "check_${2:?}"; exit 0; fi

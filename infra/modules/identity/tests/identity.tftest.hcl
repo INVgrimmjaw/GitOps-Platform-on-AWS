@@ -13,13 +13,6 @@ override_data {
   values = { account_id = "111122223333" }
 }
 
-# A known ARN makes the trust policies readable during plan.
-override_resource {
-  target          = aws_iam_openid_connect_provider.github
-  override_during = plan
-  values          = { arn = "arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com" }
-}
-
 variables {
   name            = "test"
   cluster_name    = "test"

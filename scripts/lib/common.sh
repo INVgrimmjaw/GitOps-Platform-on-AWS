@@ -10,9 +10,11 @@ GIT_CONTAINER=gitops-platform-git
 OBJECTS_CONTAINER=gitops-platform-objects
 REGISTRY_PORT=5011  # on this computer, for docker push
 GATEWAY_PORT=8088   # on this computer, for the browser
-# Names inside the cluster network. Registry clients use plain HTTP for *.local by convention, so
-# no "insecure registry" switch is needed anywhere.
-REGISTRY=registry.local:5000
+# Names inside the cluster network. The registry speaks plain HTTP: each client is told so (containerd
+# in local-up.sh, cosign in local-release.sh, Kyverno in policies/overlays/local). Its name must end in
+# .localhost: Kyverno 1.20 forgets that setting when it reads signatures in cosign 3's format, and then
+# only such names are still read over HTTP. With any other name it reports "no signatures found".
+REGISTRY=registry.localhost:5000
 LOCAL_REPO_URL=http://git.local:8080/git/platform.git
 
 # shellcheck source=versions.sh

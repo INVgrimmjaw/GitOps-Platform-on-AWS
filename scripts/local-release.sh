@@ -12,18 +12,18 @@ commit=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo local)
 running "$REGISTRY_CONTAINER" || die "the local registry is not running: run scripts/local-up.sh first"
 
 cosign() { # the keys stay in .local, which Git ignores
-  dk run --rm --network kind -e COSIGN_PASSWORD="$(cat "$STATE/cosign/password")" -v gitops-platform-cosign:/keys -w /keys "$COSIGN_IMAGE" "$@"
+  # As root: Docker resets the owner of an empty volume, so the default user could not write the key.
+  dk run --rm --user 0:0 --network kind -e COSIGN_PASSWORD="$(cat "$STATE/cosign/password")" -v gitops-platform-cosign:/keys -w /keys "$COSIGN_IMAGE" "$@"
 }
 if [ ! -f "$STATE/cosign/cosign.pub" ]; then
   log "creating a signing key for this computer"
   mkdir -p "$STATE/cosign"
   node -p 'require("crypto").randomBytes(24).toString("hex")' > "$STATE/cosign/password"
   dk volume rm gitops-platform-cosign >/dev/null 2>&1 || true
-  dk run --rm -v gitops-platform-cosign:/keys --entrypoint sh "$HELM_IMAGE" -c 'chmod 777 /keys'
   cosign generate-key-pair >/dev/null
   # An empty signing configuration: nothing about local images goes to the public transparency log.
   cosign signing-config create --out /keys/signing-config.json
-  dk run --rm -v gitops-platform-cosign:/keys --entrypoint cat "$HELM_IMAGE" /keys/cosign.pub > "$STATE/cosign/cosign.pub"
+  dk run --rm --user 0:0 -v gitops-platform-cosign:/keys --entrypoint cat "$HELM_IMAGE" /keys/cosign.pub > "$STATE/cosign/cosign.pub"
 fi
 
 : > "$STATE/digests.env.new"

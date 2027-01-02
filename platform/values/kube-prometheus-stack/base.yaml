@@ -18,6 +18,7 @@ alertmanager:
       group_wait: 30s
       group_interval: 5m
       repeat_interval: 4h
+      routes: [] # the default route of the chart points to a receiver that is not defined here
     # No destination is configured yet: alerts are visible in Alertmanager and Grafana only.
     # Add a receiver here, and its token through External Secrets.
     receivers: [{ name: unrouted }]
